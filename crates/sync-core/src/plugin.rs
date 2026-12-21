@@ -1,0 +1,157 @@
+//! Modular `SyncPlugin` trait and plugin registry covering Tier 1 features.
+
+use crate::error::SyncError;
+use async_trait::async_trait;
+use std::sync::Arc;
+use sync_proto::v1::{ClipboardPayload, DeviceStatus, Notification, NotificationReply};
+use tokio::sync::RwLock;
+
+/// Completed file received over a dedicated `0x02` file transfer stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedFileTransfer {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub sha256: String,
+    pub data: Vec<u8>,
+}
+
+/// Modular feature plugin interface for Tier 1 sync domains.
+///
+/// Each feature (Clipboard, Notifications, Files, DeviceStatus) can implement
+/// this trait and register with a [`SyncNode`](crate::transport::SyncNode).
+#[async_trait]
+pub trait SyncPlugin: Send + Sync {
+    /// Human-readable unique plugin name.
+    fn name(&self) -> &'static str;
+
+    /// Invoked when a peer reports battery, charging, or network status.
+    async fn on_device_status(
+        &self,
+        _peer_id: &str,
+        _status: DeviceStatus,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer forwards a notification.
+    async fn on_notification(
+        &self,
+        _peer_id: &str,
+        _notification: Notification,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer sends an inline notification reply.
+    async fn on_notification_reply(
+        &self,
+        _peer_id: &str,
+        _reply: NotificationReply,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a non-duplicate clipboard payload passes the loop guard.
+    async fn on_clipboard(
+        &self,
+        _peer_id: &str,
+        _clipboard: ClipboardPayload,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a resumable file transfer completes and passes SHA-256 verification.
+    async fn on_file_received(
+        &self,
+        _peer_id: &str,
+        _transfer: CompletedFileTransfer,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+}
+
+/// Thread-safe registry dispatching incoming Tier 1 events to registered plugins.
+#[derive(Default, Clone)]
+pub struct PluginRegistry {
+    plugins: Arc<RwLock<Vec<Arc<dyn SyncPlugin>>>>,
+}
+
+impl PluginRegistry {
+    /// Creates an empty plugin registry.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers a [`SyncPlugin`].
+    pub async fn register(&self, plugin: Arc<dyn SyncPlugin>) {
+        let mut guard = self.plugins.write().await;
+        guard.push(plugin);
+    }
+
+    /// Dispatches a `DeviceStatus` update to all registered plugins.
+    pub async fn dispatch_device_status(
+        &self,
+        peer_id: &str,
+        status: DeviceStatus,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_device_status(peer_id, status.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `Notification` to all registered plugins.
+    pub async fn dispatch_notification(
+        &self,
+        peer_id: &str,
+        notification: Notification,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin
+                .on_notification(peer_id, notification.clone())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `NotificationReply` to all registered plugins.
+    pub async fn dispatch_notification_reply(
+        &self,
+        peer_id: &str,
+        reply: NotificationReply,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_notification_reply(peer_id, reply.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a validated `ClipboardPayload` to all registered plugins.
+    pub async fn dispatch_clipboard(
+        &self,
+        peer_id: &str,
+        clipboard: ClipboardPayload,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_clipboard(peer_id, clipboard.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a verified `CompletedFileTransfer` to all registered plugins.
+    pub async fn dispatch_file_received(
+        &self,
+        peer_id: &str,
+        transfer: CompletedFileTransfer,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_file_received(peer_id, transfer.clone()).await?;
+        }
+        Ok(())
+    }
+}
