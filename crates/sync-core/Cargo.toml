@@ -1,0 +1,13 @@
+[package]
+name = "sync-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sync-proto = { path = "../sync-proto" }
+quinn.workspace = true
+quinn-proto.workspace = true
+rustls.workspace = true
+mdns-sd.workspace = true
+tokio.workspace = true

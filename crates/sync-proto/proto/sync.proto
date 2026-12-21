@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package rustylink.sync.v1;
+
+// Top-level length-prefixed wire envelope for Control (0x01) and File (0x02) streams.
+message Envelope {
+  uint64 message_id = 1;
+  uint64 timestamp_ms = 2;
+
+  oneof payload {
+    Handshake handshake = 10;
+    Ping ping = 11;
+    DeviceStatus device_status = 12;
+    Notification notification = 13;
+    NotificationReply notification_reply = 14;
+    ClipboardPayload clipboard = 15;
+    FileOffer file_offer = 16;
+    FileChunk file_chunk = 17;
+    FileAck file_ack = 18;
+  }
+
+  // Reserved for Tier 2/3 extensions (InputEvent, MediaState, FileBrowser, etc.).
+  reserved 100 to 199;
+}
+
+message Handshake {
+  string device_id = 1;
+  string device_name = 2;
+  uint32 protocol_version = 3;
+  string one_time_pin = 4;
+  bool accepted = 5;
+
+  reserved 50 to 99;
+}
+
+message Ping {
+  uint64 seq = 1;
+  bool is_pong = 2;
+
+  reserved 50 to 99;
+}
+
+message DeviceStatus {
+  uint32 battery_percent = 1;
+  bool is_charging = 2;
+  string network_type = 3;
+
+  reserved 50 to 99;
+}
+
+message Notification {
+  string notification_id = 1;
+  string app_package = 2;
+  string app_name = 3;
+  string title = 4;
+  string body = 5;
+  bool can_reply = 6;
+  bytes app_icon_png = 7;
+
+  reserved 50 to 99;
+}
+
+message NotificationReply {
+  string notification_id = 1;
+  string reply_text = 2;
+
+  reserved 50 to 99;
+}
+
+message ClipboardPayload {
+  string source_device_id = 1;
+  string sha256 = 2;
+  string mime_type = 3;
+  bytes data = 4;
+
+  reserved 50 to 99;
+}
+
+message FileOffer {
+  string transfer_id = 1;
+  string file_name = 2;
+  uint64 total_size = 3;
+  string sha256 = 4;
+  uint64 resume_offset = 5;
+
+  reserved 50 to 99;
+}
+
+message FileChunk {
+  string transfer_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+  bool is_last = 4;
+
+  reserved 50 to 99;
+}
+
+message FileAck {
+  string transfer_id = 1;
+  bool accepted = 2;
+  uint64 next_offset = 3;
+  string error_message = 4;
+
+  reserved 50 to 99;
+}
