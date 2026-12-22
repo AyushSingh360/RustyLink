@@ -1,23 +1,26 @@
-import { Check, Clipboard, Copy, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import { Check, Clipboard, Copy, ShieldCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { truncateDigest } from "../data/mockState";
 import type { ClipboardState } from "../types/sync";
 
 interface ClipboardPanelProps {
   clipboard: ClipboardState;
-  onSyncNewText: (text: string, source: "local" | "remote") => void;
-  onTestEchoLoop: () => void;
+  connected: boolean;
+  paused: boolean;
+  onSendText: (text: string) => void;
 }
 
 export function ClipboardPanel({
   clipboard,
-  onSyncNewText,
-  onTestEchoLoop,
+  connected,
+  paused,
+  onSendText,
 }: ClipboardPanelProps) {
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
 
   const handleCopyLocal = async () => {
+    if (!clipboard.text) return;
     try {
       await navigator.clipboard.writeText(clipboard.text);
       setCopied(true);
@@ -32,7 +35,7 @@ export function ClipboardPanel({
     event.preventDefault();
     const next = draft.trim();
     if (!next) return;
-    onSyncNewText(next, "local");
+    onSendText(next);
     setDraft("");
   };
 
@@ -51,7 +54,9 @@ export function ClipboardPanel({
         >
           <ShieldCheck className="h-3.5 w-3.5" />
           <span>
-            SHA-256 Loop Guard · {clipboard.debounceSeconds}s
+            {paused
+              ? "Sync Paused"
+              : `SHA-256 Loop Guard · ${clipboard.debounceSeconds}s`}
           </span>
         </span>
       </div>
@@ -66,7 +71,8 @@ export function ClipboardPanel({
           <button
             type="button"
             onClick={handleCopyLocal}
-            className="glass-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-ink-secondary hover:text-ink-primary"
+            disabled={!clipboard.text}
+            className="glass-pill inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-ink-secondary hover:text-ink-primary disabled:opacity-50"
           >
             {copied ? (
               <>
@@ -83,62 +89,42 @@ export function ClipboardPanel({
         </div>
 
         <p className="select-text break-all font-mono text-xs text-ink-primary">
-          {clipboard.text}
+          {clipboard.text || "Copy text on desktop or phone to sync automatically."}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-glass-subtle pt-2 text-[11px]">
           <span className="font-mono text-ink-muted">
-            sha256:{truncateDigest(clipboard.sha256, 14, 8)}
+            {clipboard.sha256
+              ? `sha256:${truncateDigest(clipboard.sha256, 14, 8)}`
+              : "sha256:—"}
           </span>
-          <span className="text-ink-secondary">
-            Echoes blocked: <strong className="text-accent-emerald">{clipboard.suppressedEchoCount}</strong>
-          </span>
+          <span className="truncate text-ink-muted">{clipboard.lastEventNote}</span>
         </div>
       </div>
 
-      {/* Interactive Mock Actions */}
       <form onSubmit={handlePushSubmit} className="flex items-center gap-2">
         <input
           type="text"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Push text payload to phone clipboard..."
-          className="glass-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs placeholder:text-ink-muted"
+          disabled={!connected || paused}
+          placeholder={
+            paused
+              ? "Resume sync to send clipboard payloads..."
+              : connected
+                ? "Push text payload to phone clipboard..."
+                : "Connect a device to sync clipboard..."
+          }
+          className="glass-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-xs placeholder:text-ink-muted disabled:opacity-60"
         />
         <button
           type="submit"
-          className="glass-pill-active rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-primary"
+          disabled={!connected || paused}
+          className="glass-pill-active rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink-primary disabled:opacity-50"
         >
           Send
         </button>
       </form>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="truncate text-ink-muted">{clipboard.lastEventNote}</span>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              onSyncNewText(
-                `Meeting code: RL-${Math.floor(1000 + Math.random() * 9000)}`,
-                "remote"
-              )
-            }
-            className="glass-pill inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:text-ink-primary"
-          >
-            <Sparkles className="h-3 w-3 text-accent-primary" />
-            <span>Phone Copy</span>
-          </button>
-          <button
-            type="button"
-            onClick={onTestEchoLoop}
-            className="glass-pill inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:text-ink-primary"
-          >
-            <RefreshCw className="h-3 w-3 text-accent-emerald" />
-            <span>Test Loop Guard</span>
-          </button>
-        </div>
-      </div>
     </section>
   );
 }
