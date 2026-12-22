@@ -1,0 +1,138 @@
+import {
+  BatteryCharging,
+  BatteryMedium,
+  Radio,
+  ShieldCheck,
+  Smartphone,
+  Wifi,
+  Zap,
+} from "lucide-react";
+import { truncateDigest } from "../data/mockState";
+import type { DeviceHudState } from "../types/sync";
+
+interface DeviceHudProps {
+  device: DeviceHudState;
+  onToggleConnection: () => void;
+  onToggleCharging: () => void;
+  onOpenQrModal: () => void;
+}
+
+export function DeviceHud({
+  device,
+  onToggleConnection,
+  onToggleCharging,
+  onOpenQrModal,
+}: DeviceHudProps) {
+  const batteryBarWidth = `${Math.max(4, Math.min(100, device.batteryPercent))}%`;
+
+  return (
+    <section
+      aria-label="Device HUD"
+      className="glass-panel relative z-10 flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between"
+    >
+      {/* Device Identity & Battery Telemetry */}
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="glass-item flex h-12 w-12 shrink-0 items-center justify-center">
+          <Smartphone className="h-6 w-6 text-accent-primary" />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-base font-semibold tracking-tight text-ink-primary">
+              {device.deviceName}
+            </h1>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                device.connected
+                  ? "glass-pill-emerald text-accent-emerald"
+                  : "glass-pill-amber text-accent-amber"
+              }`}
+            >
+              {device.connected ? `QUIC Connected · ${device.rttMs} ms` : "Offline"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs text-ink-secondary">
+            <span className="inline-flex items-center gap-1.5">
+              {device.isCharging ? (
+                <BatteryCharging className="h-3.5 w-3.5 text-accent-emerald" />
+              ) : (
+                <BatteryMedium className="h-3.5 w-3.5 text-accent-primary" />
+              )}
+              <span className="font-medium text-ink-primary">
+                {device.batteryPercent}%
+              </span>
+              <span>{device.isCharging ? "Charging" : "On Battery"}</span>
+            </span>
+
+            <span className="h-1 w-14 overflow-hidden rounded-full bg-glass-subtle">
+              <span
+                className={`block h-full rounded-full transition-all duration-300 ${
+                  device.isCharging ? "bg-accent-emerald" : "bg-accent-primary"
+                }`}
+                style={{ width: batteryBarWidth }}
+              />
+            </span>
+
+            <span className="inline-flex items-center gap-1 text-ink-secondary">
+              <Wifi className="h-3.5 w-3.5 text-accent-primary" />
+              <span>{device.networkType}</span>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* mDNS & Ed25519 TOFU Verification Status */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="glass-item flex flex-col gap-0.5 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <Radio className="h-3 w-3 text-accent-primary" />
+            <span>mDNS Discovery</span>
+          </div>
+          <div className="font-mono text-[11px] text-ink-primary">
+            {device.mdnsService} ({device.peerAddress})
+          </div>
+        </div>
+
+        <div className="glass-item flex flex-col gap-0.5 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <ShieldCheck className="h-3 w-3 text-accent-emerald" />
+            <span>Ed25519 TOFU Pin</span>
+          </div>
+          <div className="font-mono text-[11px] text-ink-primary">
+            {device.tofuVerified ? "Pinned · " : "Unverified · "}
+            {truncateDigest(device.certFingerprint, 14, 6)}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleCharging}
+            title="Simulate charging state toggle"
+            className="glass-pill flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
+          >
+            <Zap className="h-3.5 w-3.5 text-accent-amber" />
+            <span>{device.isCharging ? "Unplug" : "Charge"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleConnection}
+            className="glass-pill rounded-lg px-2.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
+          >
+            {device.connected ? "Pause Link" : "Reconnect"}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenQrModal}
+            className="glass-pill-active rounded-lg px-3 py-2 text-xs font-medium text-ink-primary"
+          >
+            TOFU QR
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}
