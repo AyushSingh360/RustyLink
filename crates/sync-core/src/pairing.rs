@@ -1,6 +1,7 @@
 //! Ed25519 identity generation, TOFU QR pairing payloads, and pinned mTLS verifiers.
 
 use crate::error::SyncError;
+use aws_lc_rs::constant_time::verify_slices_are_equal;
 use aws_lc_rs::digest::{digest, SHA256};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
@@ -12,8 +13,10 @@ use rustls::server::danger::{ClientCertVerified, ClientCertVerifier};
 use rustls::{DigitallySignedStruct, DistinguishedName, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 /// Computes raw SHA-256 digest bytes.
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
@@ -39,8 +42,16 @@ pub fn cert_fingerprint(cert_der: &[u8]) -> String {
     format!("sha256:{}", sha256_hex(cert_der))
 }
 
+/// Validates `"sha256:<64 hex chars>"` format.
+fn is_valid_sha256_fingerprint(fp: &str) -> bool {
+    let Some(hex) = fp.strip_prefix("sha256:") else {
+        return false;
+    };
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// JSON payload encoded into the pairing QR code (`docs/PROTOCOL.md` §4).
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TofuQrPayload {
     pub v: u32,
     pub device_id: String,
@@ -51,6 +62,20 @@ pub struct TofuQrPayload {
     pub one_time_pin: String,
 }
 
+impl fmt::Debug for TofuQrPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TofuQrPayload")
+            .field("v", &self.v)
+            .field("device_id", &self.device_id)
+            .field("device_name", &self.device_name)
+            .field("lan_ip", &self.lan_ip)
+            .field("port", &self.port)
+            .field("cert_fingerprint", &self.cert_fingerprint)
+            .field("one_time_pin", &"[REDACTED]")
+            .finish()
+    }
+}
+
 impl TofuQrPayload {
     /// Serializes the pairing payload to a UTF-8 JSON string for QR encoding.
     pub fn to_qr_json(&self) -> Result<String, SyncError> {
@@ -59,7 +84,7 @@ impl TofuQrPayload {
 
     /// Parses and validates a QR pairing JSON payload.
     pub fn from_qr_json(json: &str) -> Result<Self, SyncError> {
-        let payload: Self = serde_json::from_str(json)?;
+        let mut payload: Self = serde_json::from_str(json)?;
         if payload.v != 1 {
             return Err(SyncError::Pairing(format!(
                 "unsupported QR payload version: {}",
@@ -71,6 +96,22 @@ impl TofuQrPayload {
                 "QR payload missing device_id or cert_fingerprint".to_string(),
             ));
         }
+        if payload.port == 0 {
+            return Err(SyncError::Pairing(
+                "QR payload port must not be 0".to_string(),
+            ));
+        }
+        if payload.one_time_pin.is_empty() {
+            return Err(SyncError::Pairing(
+                "QR payload missing one_time_pin".to_string(),
+            ));
+        }
+        if !is_valid_sha256_fingerprint(&payload.cert_fingerprint) {
+            return Err(SyncError::Pairing(
+                "QR payload cert_fingerprint must be formatted as sha256:<64 hex>".to_string(),
+            ));
+        }
+        payload.cert_fingerprint = payload.cert_fingerprint.to_ascii_lowercase();
         Ok(payload)
     }
 
@@ -141,64 +182,171 @@ impl DeviceIdentity {
     }
 }
 
+/// Maximum consecutive failed pairing PIN attempts before the window is locked.
+pub const MAX_FAILED_PAIRING_ATTEMPTS: u32 = 5;
+
+/// Minimum acceptable one-time PIN length.
+pub const MIN_PAIRING_PIN_LEN: usize = 6;
+
+/// Time-boxed state for an open TOFU pairing window.
+#[derive(Debug)]
+struct PairingWindow {
+    pin_sha256: [u8; 32],
+    expiry: Instant,
+    failed_attempts: u32,
+}
+
+#[derive(Debug, Default)]
+struct TrustedPeersState {
+    fingerprints_by_device: HashMap<String, String>,
+    allowed_fingerprints: HashSet<String>,
+    pairing_window: Option<PairingWindow>,
+}
+
 /// Thread-safe store of pinned peer certificates (`device_id -> cert_fingerprint`)
-/// and active one-time pairing PINs.
+/// and an optional time-boxed TOFU pairing window, synchronized under a single lock.
 #[derive(Debug, Default)]
 pub struct TrustedPeers {
-    fingerprints_by_device: RwLock<HashMap<String, String>>,
-    allowed_fingerprints: RwLock<HashSet<String>>,
-    active_pins: RwLock<HashSet<String>>,
+    inner: RwLock<TrustedPeersState>,
 }
 
 impl TrustedPeers {
-    /// Creates an empty trusted peer store.
+    /// Creates an empty trusted peer store with no pairing window open.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Registers an active one-time PIN for TOFU pairing.
-    pub fn add_one_time_pin(&self, pin: impl Into<String>) {
-        if let Ok(mut pins) = self.active_pins.write() {
-            pins.insert(pin.into());
-        }
+    fn read_state(&self) -> std::sync::RwLockReadGuard<'_, TrustedPeersState> {
+        self.inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Consumes a one-time PIN if valid; returns `false` if absent.
-    pub fn consume_one_time_pin(&self, pin: &str) -> bool {
-        if let Ok(mut pins) = self.active_pins.write() {
-            pins.remove(pin)
+    fn write_state(&self) -> std::sync::RwLockWriteGuard<'_, TrustedPeersState> {
+        self.inner
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Opens a time-boxed pairing window for `pin`.
+    ///
+    /// Rejects zero-TTL, empty, or weak PINs. The window auto-closes on expiry,
+    /// on a successful pair, or after [`MAX_FAILED_PAIRING_ATTEMPTS`] failed attempts.
+    pub fn open_pairing_window(
+        &self,
+        ttl: Duration,
+        pin: impl Into<String>,
+    ) -> Result<(), SyncError> {
+        if ttl.is_zero() {
+            return Err(SyncError::Pairing(
+                "pairing window TTL must be non-zero".to_string(),
+            ));
+        }
+        let pin = pin.into();
+        validate_pairing_pin(&pin)?;
+        let mut guard = self.write_state();
+        guard.pairing_window = Some(PairingWindow {
+            pin_sha256: sha256_bytes(pin.as_bytes()),
+            expiry: Instant::now() + ttl,
+            failed_attempts: 0,
+        });
+        Ok(())
+    }
+
+    /// Closes the pairing window, rejecting any further TOFU handshakes.
+    pub fn close_pairing_window(&self) {
+        let mut guard = self.write_state();
+        guard.pairing_window = None;
+    }
+
+    /// Returns `true` while a non-expired pairing window is open.
+    pub fn is_pairing_window_open(&self) -> bool {
+        let guard = self.read_state();
+        matches!(guard.pairing_window, Some(ref window) if Instant::now() <= window.expiry)
+    }
+
+    /// Verifies `pin` against the open window using constant-time digest comparison.
+    ///
+    /// On success the window is closed. On failure the attempt counter is
+    /// incremented and the window is closed once it reaches
+    /// [`MAX_FAILED_PAIRING_ATTEMPTS`].
+    pub fn verify_pairing_pin(&self, pin: &str) -> Result<(), SyncError> {
+        let mut guard = self.write_state();
+        let Some(window) = guard.pairing_window.as_mut() else {
+            return Err(SyncError::Pairing("pairing window is closed".to_string()));
+        };
+        if Instant::now() > window.expiry {
+            guard.pairing_window = None;
+            return Err(SyncError::Pairing("pairing window expired".to_string()));
+        }
+
+        let candidate_hash = sha256_bytes(pin.as_bytes());
+        if verify_slices_are_equal(&candidate_hash, &window.pin_sha256).is_ok() {
+            guard.pairing_window = None; // auto-close on successful pair
+            Ok(())
         } else {
-            false
+            window.failed_attempts += 1;
+            if window.failed_attempts >= MAX_FAILED_PAIRING_ATTEMPTS {
+                guard.pairing_window = None; // lock out after too many failures
+            }
+            Err(SyncError::Pairing("invalid pairing pin".to_string()))
         }
     }
 
-    /// Pins a peer's `device_id` and certificate SHA-256 fingerprint.
+    /// Pins a peer's `device_id` and certificate SHA-256 fingerprint, atomically
+    /// evicting any superseded fingerprint previously associated with `device_id`
+    /// from `allowed_fingerprints`.
     pub fn pin_peer(&self, device_id: impl Into<String>, fingerprint: impl Into<String>) {
         let device_id = device_id.into();
-        let fp = fingerprint.into();
-        if let Ok(mut by_dev) = self.fingerprints_by_device.write() {
-            by_dev.insert(device_id, fp.clone());
+        let fp = fingerprint.into().to_ascii_lowercase();
+        let mut guard = self.write_state();
+
+        let old_fp = guard.fingerprints_by_device.insert(device_id, fp.clone());
+        if let Some(old) = old_fp {
+            if old != fp {
+                let still_used = guard
+                    .fingerprints_by_device
+                    .values()
+                    .any(|existing| existing == &old);
+                if !still_used {
+                    guard.allowed_fingerprints.remove(&old);
+                }
+            }
         }
-        if let Ok(mut set) = self.allowed_fingerprints.write() {
-            set.insert(fp);
-        }
+        guard.allowed_fingerprints.insert(fp);
     }
 
     /// Checks whether a certificate fingerprint has already been pinned.
     pub fn is_fingerprint_pinned(&self, fingerprint: &str) -> bool {
-        self.allowed_fingerprints
-            .read()
-            .map(|set| set.contains(fingerprint))
-            .unwrap_or(false)
+        let fp = fingerprint.to_ascii_lowercase();
+        self.read_state().allowed_fingerprints.contains(&fp)
     }
 
     /// Checks whether a specific `device_id` is pinned with `fingerprint`.
     pub fn verify_device_pin(&self, device_id: &str, fingerprint: &str) -> bool {
-        self.fingerprints_by_device
-            .read()
-            .map(|map| map.get(device_id).is_some_and(|fp| fp == fingerprint))
-            .unwrap_or(false)
+        let fp = fingerprint.to_ascii_lowercase();
+        self.read_state()
+            .fingerprints_by_device
+            .get(device_id)
+            .is_some_and(|existing| existing == &fp)
     }
+}
+
+/// Validates that `pin` is non-empty, meets [`MIN_PAIRING_PIN_LEN`], and is not trivially weak.
+pub fn validate_pairing_pin(pin: &str) -> Result<(), SyncError> {
+    if pin.is_empty() {
+        return Err(SyncError::Pairing(
+            "pairing PIN must not be empty".to_string(),
+        ));
+    }
+    if pin.len() < MIN_PAIRING_PIN_LEN {
+        return Err(SyncError::Pairing("pairing PIN is too short".to_string()));
+    }
+    let bytes = pin.as_bytes();
+    if bytes.iter().all(|&b| b == bytes[0]) {
+        return Err(SyncError::Pairing("pairing PIN is weak".to_string()));
+    }
+    Ok(())
 }
 
 /// Client-side TLS verifier that pins the server's certificate SHA-256 fingerprint
@@ -213,7 +361,7 @@ impl PinnedServerCertVerifier {
     /// Creates a server verifier expecting `expected_fingerprint` (`"sha256:<hex>"`).
     pub fn new(expected_fingerprint: impl Into<String>) -> Self {
         Self {
-            expected_fingerprint: expected_fingerprint.into(),
+            expected_fingerprint: expected_fingerprint.into().to_ascii_lowercase(),
             algs: default_provider().signature_verification_algorithms,
         }
     }
@@ -229,7 +377,8 @@ impl ServerCertVerifier for PinnedServerCertVerifier {
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         let actual = cert_fingerprint(end_entity.as_ref());
-        if actual.eq_ignore_ascii_case(&self.expected_fingerprint) {
+        if verify_slices_are_equal(actual.as_bytes(), self.expected_fingerprint.as_bytes()).is_ok()
+        {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(rustls::Error::General(format!(
@@ -258,16 +407,15 @@ impl ServerCertVerifier for PinnedServerCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algs.supported_schemes()
+        vec![SignatureScheme::ED25519]
     }
 }
 
 /// Server-side mTLS client certificate verifier.
 ///
-/// Accepts unpinned client certificates only when `allow_tofu_handshake` is true
-/// (the control stream `Handshake` then validates the `one_time_pin` and pins the
-/// client fingerprint); otherwise requires the client certificate fingerprint to be
-/// present in `trusted_peers`.
+/// Unpinned client certificates are rejected by default (`allow_tofu_handshake = false`).
+/// Call [`TofuClientCertVerifier::with_tofu_pairing_window`] to allow unpinned client
+/// certificates strictly while `trusted_peers.is_pairing_window_open()` is `true`.
 #[derive(Debug)]
 pub struct TofuClientCertVerifier {
     trusted_peers: Arc<TrustedPeers>,
@@ -276,13 +424,24 @@ pub struct TofuClientCertVerifier {
 }
 
 impl TofuClientCertVerifier {
-    /// Creates a new mTLS client certificate verifier.
-    pub fn new(trusted_peers: Arc<TrustedPeers>, allow_tofu_handshake: bool) -> Self {
+    /// Creates a new mTLS client certificate verifier with TOFU handshakes disabled.
+    pub fn new(trusted_peers: Arc<TrustedPeers>) -> Self {
         Self {
             trusted_peers,
-            allow_tofu_handshake,
+            allow_tofu_handshake: false,
             algs: default_provider().signature_verification_algorithms,
         }
+    }
+
+    /// Enables TOFU pairing strictly while `trusted_peers` has an open pairing window.
+    pub fn with_tofu_pairing_window(mut self) -> Self {
+        self.allow_tofu_handshake = true;
+        self
+    }
+
+    /// Returns whether TOFU handshake acceptance is enabled on this verifier.
+    pub fn allow_tofu_handshake(&self) -> bool {
+        self.allow_tofu_handshake
     }
 }
 
@@ -298,7 +457,9 @@ impl ClientCertVerifier for TofuClientCertVerifier {
         _now: UnixTime,
     ) -> Result<ClientCertVerified, rustls::Error> {
         let fp = cert_fingerprint(end_entity.as_ref());
-        if self.trusted_peers.is_fingerprint_pinned(&fp) || self.allow_tofu_handshake {
+        let pinned = self.trusted_peers.is_fingerprint_pinned(&fp);
+        let tofu_ok = self.allow_tofu_handshake && self.trusted_peers.is_pairing_window_open();
+        if pinned || tofu_ok {
             Ok(ClientCertVerified::assertion())
         } else {
             Err(rustls::Error::General(format!(
@@ -326,7 +487,7 @@ impl ClientCertVerifier for TofuClientCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algs.supported_schemes()
+        vec![SignatureScheme::ED25519]
     }
 
     fn client_auth_mandatory(&self) -> bool {
@@ -515,4 +676,137 @@ fn der_bool_true() -> Vec<u8> {
 
 fn der_explicit(tag_num: u8, content: &[u8]) -> Vec<u8> {
     der_tlv(0xA0 | tag_num, content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn verifier_defaults_to_allow_tofu_false() {
+        let peers = Arc::new(TrustedPeers::new());
+        let verifier = TofuClientCertVerifier::new(peers);
+        assert!(!verifier.allow_tofu_handshake());
+    }
+
+    #[test]
+    fn pairing_window_open_and_close() {
+        let peers = TrustedPeers::new();
+        assert!(!peers.is_pairing_window_open());
+        peers
+            .open_pairing_window(Duration::from_secs(300), "849201")
+            .expect("open window");
+        assert!(peers.is_pairing_window_open());
+        peers.close_pairing_window();
+        assert!(!peers.is_pairing_window_open());
+    }
+
+    #[test]
+    fn pairing_window_expires_after_ttl() {
+        let peers = TrustedPeers::new();
+        peers
+            .open_pairing_window(Duration::from_millis(10), "849201")
+            .expect("open window");
+        std::thread::sleep(Duration::from_millis(25));
+        assert!(!peers.is_pairing_window_open());
+        assert!(peers.verify_pairing_pin("849201").is_err());
+    }
+
+    #[test]
+    fn rejects_empty_and_weak_pin() {
+        let peers = TrustedPeers::new();
+        assert!(peers
+            .open_pairing_window(Duration::from_secs(300), "")
+            .is_err());
+        assert!(peers
+            .open_pairing_window(Duration::from_secs(300), "111111")
+            .is_err());
+        assert!(peers
+            .open_pairing_window(Duration::from_secs(300), "12345")
+            .is_err());
+        assert!(peers.open_pairing_window(Duration::ZERO, "849201").is_err());
+        assert!(peers
+            .open_pairing_window(Duration::from_secs(300), "849201")
+            .is_ok());
+    }
+
+    #[test]
+    fn valid_pin_closes_window() {
+        let peers = TrustedPeers::new();
+        peers
+            .open_pairing_window(Duration::from_secs(300), "849201")
+            .expect("open window");
+        assert!(peers.verify_pairing_pin("849201").is_ok());
+        assert!(!peers.is_pairing_window_open());
+    }
+
+    #[test]
+    fn wrong_pins_lock_out_after_five_failures() {
+        let peers = TrustedPeers::new();
+        peers
+            .open_pairing_window(Duration::from_secs(300), "849201")
+            .expect("open window");
+        for _ in 0..MAX_FAILED_PAIRING_ATTEMPTS {
+            assert!(peers.verify_pairing_pin("000000").is_err());
+        }
+        assert!(!peers.is_pairing_window_open());
+        assert!(peers.verify_pairing_pin("849201").is_err());
+    }
+
+    #[test]
+    fn wrong_pin_does_not_close_window_until_limit() {
+        let peers = TrustedPeers::new();
+        peers
+            .open_pairing_window(Duration::from_secs(300), "849201")
+            .expect("open window");
+        for _ in 0..(MAX_FAILED_PAIRING_ATTEMPTS - 1) {
+            assert!(peers.verify_pairing_pin("000000").is_err());
+            assert!(peers.is_pairing_window_open());
+        }
+        assert!(peers.verify_pairing_pin("000000").is_err());
+        assert!(!peers.is_pairing_window_open());
+    }
+
+    #[test]
+    fn re_pin_evicts_superseded_fingerprint() {
+        let peers = TrustedPeers::new();
+        peers.pin_peer("device-1", "sha256:aaa");
+        assert!(peers.is_fingerprint_pinned("sha256:aaa"));
+        assert!(peers.verify_device_pin("device-1", "sha256:aaa"));
+
+        peers.pin_peer("device-1", "sha256:bbb");
+        assert!(peers.is_fingerprint_pinned("sha256:bbb"));
+        assert!(!peers.is_fingerprint_pinned("sha256:aaa"));
+        assert!(peers.verify_device_pin("device-1", "sha256:bbb"));
+        assert!(!peers.verify_device_pin("device-1", "sha256:aaa"));
+    }
+
+    #[test]
+    fn re_pin_same_fingerprint_across_devices_not_evicted() {
+        let peers = TrustedPeers::new();
+        peers.pin_peer("device-1", "sha256:aaa");
+        peers.pin_peer("device-2", "sha256:aaa");
+        assert!(peers.is_fingerprint_pinned("sha256:aaa"));
+
+        peers.pin_peer("device-1", "sha256:bbb");
+        assert!(peers.is_fingerprint_pinned("sha256:aaa"));
+        assert!(peers.is_fingerprint_pinned("sha256:bbb"));
+    }
+
+    #[test]
+    fn qr_payload_debug_redacts_pin() {
+        let qr = TofuQrPayload {
+            v: 1,
+            device_id: "pc-1".to_string(),
+            device_name: "PC".to_string(),
+            lan_ip: "127.0.0.1".to_string(),
+            port: 4433,
+            cert_fingerprint: format!("sha256:{}", "a".repeat(64)),
+            one_time_pin: "secret99".to_string(),
+        };
+        let debug_str = format!("{qr:?}");
+        assert!(!debug_str.contains("secret99"));
+        assert!(debug_str.contains("[REDACTED]"));
+    }
 }
