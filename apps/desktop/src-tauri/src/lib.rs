@@ -11,7 +11,7 @@ use tauri::{Emitter, Manager, WindowEvent};
 /// Configures native OS frosted glass backdrops, system tray daemon, and live `sync-core` IPC.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    if let Err(err) = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
@@ -126,5 +126,7 @@ pub fn run() {
             daemon::disconnect_peer,
         ])
         .run(tauri::generate_context!())
-        .map_err(|err| eprintln!("RustyLink desktop exited with error: {err}"));
+    {
+        eprintln!("RustyLink desktop exited with error: {err}");
+    }
 }

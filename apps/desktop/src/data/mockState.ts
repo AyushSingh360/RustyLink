@@ -11,6 +11,7 @@ export const CLIPBOARD_DEBOUNCE_SEC = 3; // 3s window (sync-core::clipboard::DEF
 
 export const INITIAL_DEVICE_HUD: DeviceHudState = {
   connected: true,
+  paused: false,
   deviceId: "9c4b1e72-7c0a-4a62-8d5c-f29d18e42a11",
   deviceName: "Pixel 9 Pro",
   batteryPercent: 84,
@@ -20,7 +21,6 @@ export const INITIAL_DEVICE_HUD: DeviceHudState = {
   peerAddress: "192.168.1.88:44330",
   certFingerprint: "sha256:4a91e30b7c6d1f02a8d3c9f5e14209b6c71f8d3e4a92c107b6e3f810a24c9d7e",
   tofuVerified: true,
-  rttMs: 4,
 };
 
 export const INITIAL_NOTIFICATIONS: SyncNotification[] = [
