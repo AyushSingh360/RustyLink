@@ -5,7 +5,7 @@ description = "RustyLink Tauri v2 glassmorphic desktop companion"
 authors = ["RustyLink Contributors"]
 edition = "2021"
 
-# Keep standalone from the root workspace until Tauri crates are fetched.
+# Standalone workspace referencing shared core crates via relative paths.
 [workspace]
 
 [lib]
@@ -16,7 +16,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
+sync-core = { path = "../../../crates/sync-core" }
+sync-proto = { path = "../../../crates/sync-proto" }
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
 window-vibrancy = "0.8"
+arboard = "3"
+async-trait = "0.1.92"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = { version = "0.1.45", default-features = false }
