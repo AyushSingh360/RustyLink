@@ -1,5 +1,23 @@
 //! UniFFI bindings exposing `sync-core` to Android and iOS.
 
+use async_trait::async_trait;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+use sync_core::{
+    CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry, SyncError, SyncNode,
+    SyncPlugin, TofuQrPayload,
+};
+use sync_proto::v1::{ClipboardPayload, DeviceStatus, FileAck, Notification, NotificationReply};
+use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
+use tokio::sync::RwLock;
+use tokio::task::JoinHandle as TokioJoinHandle;
+use tracing::{error, warn};
+
 uniffi::setup_scaffolding!();
 
 /// Returns the RustyLink core crate version.
@@ -7,4 +25,1305 @@ uniffi::setup_scaffolding!();
 pub fn core_version() -> String {
     let _ = sync_core::PROTOCOL_VERSION;
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Typed error enum exported across UniFFI so Rust errors never panic across JNI.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum FfiSyncError {
+    /// QUIC connection or endpoint setup failure.
+    #[error("transport error: {reason}")]
+    Transport { reason: String },
+
+    /// TLS configuration or certificate pinning failure.
+    #[error("tls error: {reason}")]
+    Tls { reason: String },
+
+    /// TOFU pairing, QR parsing, or PIN validation failure.
+    #[error("pairing error: {reason}")]
+    Pairing { reason: String },
+
+    /// Protobuf framing or stream header failure.
+    #[error("protocol framing error: {reason}")]
+    Protocol { reason: String },
+
+    /// mDNS service discovery error.
+    #[error("discovery error: {reason}")]
+    Discovery { reason: String },
+
+    /// File transfer chunking or SHA-256 verification error.
+    #[error("file transfer error: {reason}")]
+    FileTransfer { reason: String },
+
+    /// Underlying filesystem or socket I/O error.
+    #[error("i/o error: {reason}")]
+    Io { reason: String },
+
+    /// JSON serialization or deserialization error.
+    #[error("serialization error: {reason}")]
+    Serialization { reason: String },
+
+    /// Caller provided an invalid argument.
+    #[error("invalid argument: {reason}")]
+    InvalidArgument { reason: String },
+
+    /// Operation attempted before `start_daemon` succeeded.
+    #[error("daemon is not running")]
+    NotStarted,
+
+    /// `start_daemon` called while the daemon is already active.
+    #[error("daemon is already running")]
+    AlreadyRunning,
+
+    /// Target peer has no active QUIC session.
+    #[error("peer not connected: {peer_id}")]
+    PeerNotConnected { peer_id: String },
+
+    /// Daemon or session has been closed.
+    #[error("session or daemon closed")]
+    Closed,
+}
+
+impl From<SyncError> for FfiSyncError {
+    fn from(err: SyncError) -> Self {
+        match err {
+            SyncError::Transport(reason) => Self::Transport { reason },
+            SyncError::Tls(reason) => Self::Tls { reason },
+            SyncError::Pairing(reason) => Self::Pairing { reason },
+            SyncError::Protocol(reason) => Self::Protocol { reason },
+            SyncError::Discovery(reason) => Self::Discovery { reason },
+            SyncError::FileTransfer(reason) => Self::FileTransfer { reason },
+            SyncError::Io(io_err) => Self::Io {
+                reason: io_err.to_string(),
+            },
+            SyncError::Json(json_err) => Self::Serialization {
+                reason: json_err.to_string(),
+            },
+            SyncError::Closed => Self::Closed,
+        }
+    }
+}
+
+impl From<std::io::Error> for FfiSyncError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io {
+            reason: err.to_string(),
+        }
+    }
+}
+
+/// Authenticated remote peer summary returned on pairing or incoming connection.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiPeerInfo {
+    pub device_id: String,
+    pub device_name: String,
+    pub fingerprint: String,
+}
+
+impl From<&PeerSession> for FfiPeerInfo {
+    fn from(session: &PeerSession) -> Self {
+        Self {
+            device_id: session.peer_device_id.clone(),
+            device_name: session.peer_device_name.clone(),
+            fingerprint: session.peer_fingerprint.clone(),
+        }
+    }
+}
+
+/// Battery, charging, and network status snapshot (`DeviceStatus`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiDeviceStatus {
+    pub battery_percent: u32,
+    pub is_charging: bool,
+    pub network_type: String,
+}
+
+impl From<DeviceStatus> for FfiDeviceStatus {
+    fn from(status: DeviceStatus) -> Self {
+        Self {
+            battery_percent: status.battery_percent,
+            is_charging: status.is_charging,
+            network_type: status.network_type,
+        }
+    }
+}
+
+impl From<FfiDeviceStatus> for DeviceStatus {
+    fn from(status: FfiDeviceStatus) -> Self {
+        Self {
+            battery_percent: status.battery_percent,
+            is_charging: status.is_charging,
+            network_type: status.network_type,
+        }
+    }
+}
+
+/// Notification payload forwarded between phone and desktop.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiNotification {
+    pub notification_id: String,
+    pub app_package: String,
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub can_reply: bool,
+    pub app_icon_png: Vec<u8>,
+}
+
+impl From<Notification> for FfiNotification {
+    fn from(notif: Notification) -> Self {
+        Self {
+            notification_id: notif.notification_id,
+            app_package: notif.app_package,
+            app_name: notif.app_name,
+            title: notif.title,
+            body: notif.body,
+            can_reply: notif.can_reply,
+            app_icon_png: notif.app_icon_png,
+        }
+    }
+}
+
+impl From<FfiNotification> for Notification {
+    fn from(notif: FfiNotification) -> Self {
+        Self {
+            notification_id: notif.notification_id,
+            app_package: notif.app_package,
+            app_name: notif.app_name,
+            title: notif.title,
+            body: notif.body,
+            can_reply: notif.can_reply,
+            app_icon_png: notif.app_icon_png,
+        }
+    }
+}
+
+/// Inline reply payload targeting an existing notification.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiNotificationReply {
+    pub notification_id: String,
+    pub reply_text: String,
+}
+
+impl From<NotificationReply> for FfiNotificationReply {
+    fn from(reply: NotificationReply) -> Self {
+        Self {
+            notification_id: reply.notification_id,
+            reply_text: reply.reply_text,
+        }
+    }
+}
+
+/// Clipboard item synced across devices with source ID and SHA-256 loop-guard hash.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiClipboardPayload {
+    pub source_device_id: String,
+    pub sha256: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+impl From<ClipboardPayload> for FfiClipboardPayload {
+    fn from(clipboard: ClipboardPayload) -> Self {
+        Self {
+            source_device_id: clipboard.source_device_id,
+            sha256: clipboard.sha256,
+            mime_type: clipboard.mime_type,
+            data: clipboard.data,
+        }
+    }
+}
+
+/// Completed and SHA-256-verified file received over a `0x02` QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiReceivedFile {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub sha256: String,
+    pub data: Vec<u8>,
+}
+
+impl From<CompletedFileTransfer> for FfiReceivedFile {
+    fn from(transfer: CompletedFileTransfer) -> Self {
+        Self {
+            transfer_id: transfer.transfer_id,
+            file_name: transfer.file_name,
+            sha256: transfer.sha256,
+            data: transfer.data,
+        }
+    }
+}
+
+/// Acknowledgement returned after sending a file over a `0x02` QUIC stream.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiFileAck {
+    pub transfer_id: String,
+    pub accepted: bool,
+    pub next_offset: u64,
+    pub error_message: String,
+}
+
+impl From<FileAck> for FfiFileAck {
+    fn from(ack: FileAck) -> Self {
+        Self {
+            transfer_id: ack.transfer_id,
+            accepted: ack.accepted,
+            next_offset: ack.next_offset,
+            error_message: ack.error_message,
+        }
+    }
+}
+
+/// Foreign callback listener invoked in FIFO order on incoming RustyLink events.
+#[uniffi::export(callback_interface)]
+pub trait SyncEventCallback: Send + Sync {
+    /// Invoked when an incoming or newly paired peer session becomes active.
+    fn on_peer_connected(&self, peer: FfiPeerInfo);
+
+    /// Invoked when a remote peer forwards a notification.
+    fn on_notification(&self, peer_id: String, notification: FfiNotification);
+
+    /// Invoked when a remote peer sends an inline notification reply.
+    fn on_notification_reply(&self, peer_id: String, reply: FfiNotificationReply);
+
+    /// Invoked when a non-duplicate clipboard payload passes the loop guard.
+    fn on_clipboard(&self, peer_id: String, clipboard: FfiClipboardPayload);
+
+    /// Invoked when a peer reports battery, charging, or network status.
+    fn on_device_status(&self, peer_id: String, status: FfiDeviceStatus);
+
+    /// Invoked when an incoming file transfer completes and passes SHA-256 verification.
+    fn on_file_received(&self, peer_id: String, file: FfiReceivedFile);
+
+    /// Invoked when a background daemon task encounters a non-fatal transport/accept error.
+    fn on_error(&self, reason: String);
+}
+
+enum CallbackEvent {
+    PeerConnected(FfiPeerInfo),
+    Notification {
+        peer_id: String,
+        notification: FfiNotification,
+    },
+    NotificationReply {
+        peer_id: String,
+        reply: FfiNotificationReply,
+    },
+    Clipboard {
+        peer_id: String,
+        clipboard: FfiClipboardPayload,
+    },
+    DeviceStatus {
+        peer_id: String,
+        status: FfiDeviceStatus,
+    },
+    FileReceived {
+        peer_id: String,
+        file: FfiReceivedFile,
+    },
+    Error(String),
+    Shutdown,
+}
+
+struct FfiBridgePlugin {
+    cb_tx: mpsc::Sender<CallbackEvent>,
+}
+
+#[async_trait]
+impl SyncPlugin for FfiBridgePlugin {
+    fn name(&self) -> &'static str {
+        "sync-ffi-bridge"
+    }
+
+    async fn on_device_status(&self, peer_id: &str, status: DeviceStatus) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::DeviceStatus {
+            peer_id: peer_id.to_string(),
+            status: status.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_notification(
+        &self,
+        peer_id: &str,
+        notification: Notification,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::Notification {
+            peer_id: peer_id.to_string(),
+            notification: notification.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_notification_reply(
+        &self,
+        peer_id: &str,
+        reply: NotificationReply,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::NotificationReply {
+            peer_id: peer_id.to_string(),
+            reply: reply.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_clipboard(
+        &self,
+        peer_id: &str,
+        clipboard: ClipboardPayload,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::Clipboard {
+            peer_id: peer_id.to_string(),
+            clipboard: clipboard.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_file_received(
+        &self,
+        peer_id: &str,
+        transfer: CompletedFileTransfer,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::FileReceived {
+            peer_id: peer_id.to_string(),
+            file: transfer.into(),
+        });
+        Ok(())
+    }
+}
+
+enum LifecycleState {
+    Stopped,
+    Starting,
+    Running(Arc<DaemonState>),
+}
+
+struct DaemonState {
+    handle: Handle,
+    runtime: Mutex<Option<Runtime>>,
+    node: Arc<SyncNode>,
+    sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
+    cb_tx: Mutex<Option<mpsc::Sender<CallbackEvent>>>,
+    cb_thread: Mutex<Option<JoinHandle<()>>>,
+    accept_task: Mutex<Option<TokioJoinHandle<()>>>,
+}
+
+impl DaemonState {
+    fn shutdown(&self) {
+        if let Ok(mut task_guard) = self.accept_task.lock() {
+            if let Some(task) = task_guard.take() {
+                task.abort();
+            }
+        }
+
+        let runtime = self
+            .runtime
+            .lock()
+            .ok()
+            .and_then(|mut rt_guard| rt_guard.take());
+
+        if let Some(rt) = runtime {
+            let sessions_to_close = run_on_handle(&self.handle, {
+                let sessions = Arc::clone(&self.sessions);
+                async move {
+                    let mut guard = sessions.write().await;
+                    Ok(guard.drain().map(|(_, s)| s).collect::<Vec<_>>())
+                }
+            });
+            if let Ok(sessions) = sessions_to_close {
+                for session in sessions {
+                    session.close();
+                }
+            }
+
+            self.node.close();
+            shutdown_tokio_runtime(rt);
+        } else {
+            self.node.close();
+        }
+
+        if let Ok(mut tx_guard) = self.cb_tx.lock() {
+            if let Some(tx) = tx_guard.take() {
+                let _ = tx.send(CallbackEvent::Shutdown);
+            }
+        }
+        if let Ok(mut thread_guard) = self.cb_thread.lock() {
+            if let Some(handle) = thread_guard.take() {
+                if std::thread::current().id() != handle.thread().id() {
+                    let _ = handle.join();
+                }
+            }
+        }
+    }
+}
+
+impl Drop for DaemonState {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+/// UniFFI-exported RustyLink sync daemon managing the Tokio runtime, QUIC endpoint,
+/// TOFU pairing, peer sessions, and callback dispatching.
+#[derive(uniffi::Object)]
+pub struct SyncDaemon {
+    state: Mutex<LifecycleState>,
+}
+
+impl Default for SyncDaemon {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[uniffi::export]
+impl SyncDaemon {
+    /// Creates an idle `SyncDaemon` instance ready to be started via `start_daemon`.
+    #[uniffi::constructor]
+    pub fn new() -> Self {
+        Self {
+            state: Mutex::new(LifecycleState::Stopped),
+        }
+    }
+
+    /// Starts the QUIC node on `bind_addr`, registers `callback`, and begins accepting
+    /// incoming authenticated peer sessions. Returns the bound socket address string.
+    pub fn start_daemon(
+        &self,
+        device_id: String,
+        device_name: String,
+        bind_addr: String,
+        callback: Box<dyn SyncEventCallback>,
+    ) -> Result<String, FfiSyncError> {
+        validate_non_empty("device_id", &device_id)?;
+        validate_non_empty("device_name", &device_name)?;
+        let addr: SocketAddr = bind_addr
+            .parse()
+            .map_err(|err| FfiSyncError::InvalidArgument {
+                reason: format!("invalid bind_addr '{bind_addr}': {err}"),
+            })?;
+
+        {
+            let mut guard = self.state.lock().map_err(|_| FfiSyncError::Closed)?;
+            match *guard {
+                LifecycleState::Stopped => {
+                    *guard = LifecycleState::Starting;
+                }
+                LifecycleState::Starting | LifecycleState::Running(_) => {
+                    return Err(FfiSyncError::AlreadyRunning);
+                }
+            }
+        }
+
+        let start_result = self.start_inner(device_id, device_name, addr, callback);
+        match start_result {
+            Ok((daemon_state, bound_addr)) => {
+                let mut guard = self.state.lock().map_err(|_| FfiSyncError::Closed)?;
+                match *guard {
+                    LifecycleState::Starting => {
+                        *guard = LifecycleState::Running(daemon_state);
+                        Ok(bound_addr)
+                    }
+                    LifecycleState::Stopped | LifecycleState::Running(_) => {
+                        drop(guard);
+                        daemon_state.shutdown();
+                        Err(FfiSyncError::Closed)
+                    }
+                }
+            }
+            Err(err) => {
+                if let Ok(mut guard) = self.state.lock() {
+                    if matches!(*guard, LifecycleState::Starting) {
+                        *guard = LifecycleState::Stopped;
+                    }
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// Gracefully stops the daemon, closes peer connections, and shuts down background tasks.
+    pub fn stop_daemon(&self) -> Result<(), FfiSyncError> {
+        let state = {
+            let mut guard = self.state.lock().map_err(|_| FfiSyncError::Closed)?;
+            match std::mem::replace(&mut *guard, LifecycleState::Stopped) {
+                LifecycleState::Running(state) => Some(state),
+                LifecycleState::Starting | LifecycleState::Stopped => None,
+            }
+        };
+
+        if let Some(state) = state {
+            state.shutdown();
+        }
+        Ok(())
+    }
+
+    /// Returns `true` if the daemon is currently running.
+    pub fn is_running(&self) -> bool {
+        self.state
+            .lock()
+            .map(|guard| matches!(*guard, LifecycleState::Running(_)))
+            .unwrap_or(false)
+    }
+
+    /// Returns the bound local socket address string (e.g. `"127.0.0.1:44330"`).
+    pub fn local_addr(&self) -> Result<String, FfiSyncError> {
+        let state = self.active_state()?;
+        Ok(state.node.local_addr()?.to_string())
+    }
+
+    /// Returns this node's SHA-256 certificate fingerprint (`"sha256:<hex>"`).
+    pub fn local_fingerprint(&self) -> Result<String, FfiSyncError> {
+        let state = self.active_state()?;
+        Ok(state.node.identity().fingerprint.clone())
+    }
+
+    /// Generates a TOFU QR pairing JSON payload and registers `one_time_pin`.
+    pub fn generate_tofu_qr(
+        &self,
+        lan_ip: String,
+        one_time_pin: String,
+    ) -> Result<String, FfiSyncError> {
+        validate_non_empty("lan_ip", &lan_ip)?;
+        validate_non_empty("one_time_pin", &one_time_pin)?;
+        let state = self.active_state()?;
+        let qr = state.node.generate_tofu_qr(lan_ip, one_time_pin)?;
+        Ok(qr.to_qr_json()?)
+    }
+
+    /// Parses a TOFU QR JSON payload, pairs over mutual TLS, and registers the peer session.
+    pub fn pair_with_qr(&self, qr_json: String) -> Result<FfiPeerInfo, FfiSyncError> {
+        validate_non_empty("qr_json", &qr_json)?;
+        let qr = TofuQrPayload::from_qr_json(&qr_json)?;
+
+        self.run_with_state(|state| async move {
+            let session = state.node.pair_and_connect(&qr).await?;
+            let info = FfiPeerInfo::from(&session);
+            register_session(&state.sessions, session).await;
+            emit_callback(&state.cb_tx, CallbackEvent::PeerConnected(info.clone()));
+            Ok(info)
+        })
+    }
+
+    /// Returns metadata for all currently registered peer sessions.
+    pub fn connected_peers(&self) -> Result<Vec<FfiPeerInfo>, FfiSyncError> {
+        self.run_with_state(|state| async move {
+            let guard = state.sessions.read().await;
+            Ok(guard.values().map(FfiPeerInfo::from).collect())
+        })
+    }
+
+    /// Sends a local file at `file_path` in 64 KB chunks over a `0x02` QUIC stream.
+    pub fn send_file(
+        &self,
+        peer_device_id: String,
+        transfer_id: String,
+        file_path: String,
+    ) -> Result<FfiFileAck, FfiSyncError> {
+        validate_non_empty("transfer_id", &transfer_id)?;
+        validate_non_empty("file_path", &file_path)?;
+
+        let file_name = Path::new(&file_path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| FfiSyncError::InvalidArgument {
+                reason: format!("file_path '{file_path}' does not have a valid file name"),
+            })?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            let data = tokio::fs::read(&file_path).await?;
+            let ack = session
+                .send_file_bytes(&transfer_id, &file_name, &data)
+                .await?;
+            Ok(ack.into())
+        })
+    }
+
+    /// Sends an in-memory byte buffer in 64 KB chunks over a `0x02` QUIC stream.
+    pub fn send_file_bytes(
+        &self,
+        peer_device_id: String,
+        transfer_id: String,
+        file_name: String,
+        data: Vec<u8>,
+    ) -> Result<FfiFileAck, FfiSyncError> {
+        validate_non_empty("transfer_id", &transfer_id)?;
+        validate_non_empty("file_name", &file_name)?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            let ack = session
+                .send_file_bytes(&transfer_id, &file_name, &data)
+                .await?;
+            Ok(ack.into())
+        })
+    }
+
+    /// Forwards a notification over the peer's control stream.
+    pub fn send_notification(
+        &self,
+        peer_device_id: String,
+        notification: FfiNotification,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty(
+            "notification.notification_id",
+            &notification.notification_id,
+        )?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_notification(notification.into()).await?;
+            Ok(())
+        })
+    }
+
+    /// Sends an inline reply for `notification_id` over the peer's control stream.
+    pub fn send_notification_reply(
+        &self,
+        peer_device_id: String,
+        notification_id: String,
+        reply_text: String,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("notification_id", &notification_id)?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            session
+                .send_notification_reply(NotificationReply {
+                    notification_id,
+                    reply_text,
+                })
+                .await?;
+            Ok(())
+        })
+    }
+
+    /// Sends a clipboard payload if it passes the SHA-256 loop guard.
+    /// Returns `true` if transmitted or `false` if suppressed as a recent echo.
+    pub fn send_clipboard(
+        &self,
+        peer_device_id: String,
+        data: Vec<u8>,
+        mime_type: String,
+    ) -> Result<bool, FfiSyncError> {
+        validate_non_empty("mime_type", &mime_type)?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            Ok(session.send_clipboard(data, mime_type).await?)
+        })
+    }
+
+    /// Sends a battery, charging, and network status snapshot to the peer.
+    pub fn send_device_status(
+        &self,
+        peer_device_id: String,
+        status: FfiDeviceStatus,
+    ) -> Result<(), FfiSyncError> {
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_device_status(status.into()).await?;
+            Ok(())
+        })
+    }
+
+    /// Closes and removes a single connected peer session.
+    pub fn disconnect_peer(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        self.run_with_state(|state| async move {
+            let mut guard = state.sessions.write().await;
+            let session = guard
+                .remove(&peer_device_id)
+                .ok_or(FfiSyncError::PeerNotConnected {
+                    peer_id: peer_device_id,
+                })?;
+            session.close();
+            Ok(())
+        })
+    }
+}
+
+impl SyncDaemon {
+    fn active_state(&self) -> Result<Arc<DaemonState>, FfiSyncError> {
+        let guard = self.state.lock().map_err(|_| FfiSyncError::Closed)?;
+        match &*guard {
+            LifecycleState::Running(state) => Ok(Arc::clone(state)),
+            LifecycleState::Starting | LifecycleState::Stopped => Err(FfiSyncError::NotStarted),
+        }
+    }
+
+    fn run_with_state<F, Fut, T>(&self, build: F) -> Result<T, FfiSyncError>
+    where
+        F: FnOnce(Arc<DaemonState>) -> Fut,
+        Fut: std::future::Future<Output = Result<T, FfiSyncError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let state = self.active_state()?;
+        let handle = state.handle.clone();
+        run_on_handle(&handle, build(state))
+    }
+
+    fn run_with_session<F, Fut, T>(&self, peer_device_id: &str, build: F) -> Result<T, FfiSyncError>
+    where
+        F: FnOnce(PeerSession) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, FfiSyncError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        validate_non_empty("peer_device_id", peer_device_id)?;
+        let peer_id = peer_device_id.to_string();
+        self.run_with_state(move |state| async move {
+            let session = lookup_session(&state.sessions, &peer_id).await?;
+            build(session).await
+        })
+    }
+
+    fn start_inner(
+        &self,
+        device_id: String,
+        device_name: String,
+        bind_addr: SocketAddr,
+        callback: Box<dyn SyncEventCallback>,
+    ) -> Result<(Arc<DaemonState>, String), FfiSyncError> {
+        let runtime = RuntimeBuilder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("rustylink-ffi")
+            .enable_all()
+            .build()?;
+        let handle = runtime.handle().clone();
+
+        let (cb_tx, cb_rx) = mpsc::channel::<CallbackEvent>();
+        let cb_thread = spawn_callback_dispatcher(cb_rx, callback)?;
+
+        let bind_res = run_on_handle(&handle, {
+            let cb_tx = cb_tx.clone();
+            async move {
+                let identity = DeviceIdentity::generate(device_id, device_name)?;
+                let plugins = PluginRegistry::new();
+                plugins.register(Arc::new(FfiBridgePlugin { cb_tx })).await;
+                let node = SyncNode::bind(bind_addr, identity, plugins).await?;
+                let local_addr = node.local_addr()?.to_string();
+                Ok((Arc::new(node), local_addr))
+            }
+        });
+
+        let (node, bound_addr) = match bind_res {
+            Ok(pair) => pair,
+            Err(err) => {
+                drop(cb_tx);
+                let _ = cb_thread.join();
+                shutdown_tokio_runtime(runtime);
+                return Err(err);
+            }
+        };
+
+        let sessions = Arc::new(RwLock::new(HashMap::new()));
+        let accept_task = handle.spawn(run_accept_loop(
+            Arc::clone(&node),
+            Arc::clone(&sessions),
+            cb_tx.clone(),
+        ));
+
+        let daemon_state = Arc::new(DaemonState {
+            handle,
+            runtime: Mutex::new(Some(runtime)),
+            node,
+            sessions,
+            cb_tx: Mutex::new(Some(cb_tx)),
+            cb_thread: Mutex::new(Some(cb_thread)),
+            accept_task: Mutex::new(Some(accept_task)),
+        });
+
+        Ok((daemon_state, bound_addr))
+    }
+}
+
+async fn run_accept_loop(
+    node: Arc<SyncNode>,
+    sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
+    cb_tx: mpsc::Sender<CallbackEvent>,
+) {
+    loop {
+        match node.accept_session().await {
+            Ok(session) => {
+                let info = FfiPeerInfo::from(&session);
+                register_session(&sessions, session).await;
+                let _ = cb_tx.send(CallbackEvent::PeerConnected(info));
+            }
+            Err(SyncError::Closed) => break,
+            Err(err) => {
+                warn!("incoming session accept error: {err}");
+                let _ = cb_tx.send(CallbackEvent::Error(err.to_string()));
+            }
+        }
+    }
+}
+
+async fn register_session(
+    sessions: &Arc<RwLock<HashMap<String, PeerSession>>>,
+    session: PeerSession,
+) {
+    let peer_id = session.peer_device_id.clone();
+    let previous = {
+        let mut guard = sessions.write().await;
+        guard.insert(peer_id, session)
+    };
+    if let Some(old) = previous {
+        old.close();
+    }
+}
+
+async fn lookup_session(
+    sessions: &Arc<RwLock<HashMap<String, PeerSession>>>,
+    peer_id: &str,
+) -> Result<PeerSession, FfiSyncError> {
+    let guard = sessions.read().await;
+    guard
+        .get(peer_id)
+        .cloned()
+        .ok_or_else(|| FfiSyncError::PeerNotConnected {
+            peer_id: peer_id.to_string(),
+        })
+}
+
+fn emit_callback(tx: &Mutex<Option<mpsc::Sender<CallbackEvent>>>, event: CallbackEvent) {
+    if let Ok(guard) = tx.lock() {
+        if let Some(sender) = guard.as_ref() {
+            let _ = sender.send(event);
+        }
+    }
+}
+
+fn spawn_callback_dispatcher(
+    rx: mpsc::Receiver<CallbackEvent>,
+    callback: Box<dyn SyncEventCallback>,
+) -> Result<JoinHandle<()>, FfiSyncError> {
+    std::thread::Builder::new()
+        .name("rustylink-cb".to_string())
+        .spawn(move || {
+            while let Ok(event) = rx.recv() {
+                if matches!(event, CallbackEvent::Shutdown) {
+                    break;
+                }
+                let result = catch_unwind(AssertUnwindSafe(|| match event {
+                    CallbackEvent::PeerConnected(peer) => callback.on_peer_connected(peer),
+                    CallbackEvent::Notification {
+                        peer_id,
+                        notification,
+                    } => callback.on_notification(peer_id, notification),
+                    CallbackEvent::NotificationReply { peer_id, reply } => {
+                        callback.on_notification_reply(peer_id, reply);
+                    }
+                    CallbackEvent::Clipboard { peer_id, clipboard } => {
+                        callback.on_clipboard(peer_id, clipboard);
+                    }
+                    CallbackEvent::DeviceStatus { peer_id, status } => {
+                        callback.on_device_status(peer_id, status);
+                    }
+                    CallbackEvent::FileReceived { peer_id, file } => {
+                        callback.on_file_received(peer_id, file);
+                    }
+                    CallbackEvent::Error(reason) => callback.on_error(reason),
+                    CallbackEvent::Shutdown => {}
+                }));
+                if result.is_err() {
+                    error!("foreign SyncEventCallback panicked; event dropped");
+                }
+            }
+        })
+        .map_err(FfiSyncError::from)
+}
+
+fn run_on_handle<F, T>(handle: &Handle, fut: F) -> Result<T, FfiSyncError>
+where
+    F: std::future::Future<Output = Result<T, FfiSyncError>> + Send + 'static,
+    T: Send + 'static,
+{
+    if Handle::try_current().is_ok() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        handle.spawn(async move {
+            let _ = tx.send(fut.await);
+        });
+        rx.recv().map_err(|_| FfiSyncError::Closed)?
+    } else {
+        handle.block_on(fut)
+    }
+}
+
+fn shutdown_tokio_runtime(runtime: Runtime) {
+    if Handle::try_current().is_ok() {
+        runtime.shutdown_background();
+    } else {
+        runtime.shutdown_timeout(Duration::from_secs(2));
+    }
+}
+
+fn validate_non_empty(field: &str, value: &str) -> Result<(), FfiSyncError> {
+    if value.trim().is_empty() {
+        return Err(FfiSyncError::InvalidArgument {
+            reason: format!("{field} must not be empty"),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[derive(Default)]
+    struct TestEvents {
+        peers: Mutex<Vec<FfiPeerInfo>>,
+        notifications: Mutex<Vec<(String, FfiNotification)>>,
+        replies: Mutex<Vec<(String, FfiNotificationReply)>>,
+        clipboards: Mutex<Vec<(String, FfiClipboardPayload)>>,
+        statuses: Mutex<Vec<(String, FfiDeviceStatus)>>,
+        files: Mutex<Vec<(String, FfiReceivedFile)>>,
+        errors: Mutex<Vec<String>>,
+        notify_count: AtomicUsize,
+    }
+
+    struct RecordingCallback {
+        events: Arc<TestEvents>,
+    }
+
+    impl SyncEventCallback for RecordingCallback {
+        fn on_peer_connected(&self, peer: FfiPeerInfo) {
+            if let Ok(mut guard) = self.events.peers.lock() {
+                guard.push(peer);
+            }
+        }
+
+        fn on_notification(&self, peer_id: String, notification: FfiNotification) {
+            if let Ok(mut guard) = self.events.notifications.lock() {
+                guard.push((peer_id, notification));
+            }
+            self.events.notify_count.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn on_notification_reply(&self, peer_id: String, reply: FfiNotificationReply) {
+            if let Ok(mut guard) = self.events.replies.lock() {
+                guard.push((peer_id, reply));
+            }
+        }
+
+        fn on_clipboard(&self, peer_id: String, clipboard: FfiClipboardPayload) {
+            if let Ok(mut guard) = self.events.clipboards.lock() {
+                guard.push((peer_id, clipboard));
+            }
+        }
+
+        fn on_device_status(&self, peer_id: String, status: FfiDeviceStatus) {
+            if let Ok(mut guard) = self.events.statuses.lock() {
+                guard.push((peer_id, status));
+            }
+        }
+
+        fn on_file_received(&self, peer_id: String, file: FfiReceivedFile) {
+            if let Ok(mut guard) = self.events.files.lock() {
+                guard.push((peer_id, file));
+            }
+        }
+
+        fn on_error(&self, reason: String) {
+            if let Ok(mut guard) = self.events.errors.lock() {
+                guard.push(reason);
+            }
+        }
+    }
+
+    fn wait_until(timeout: Duration, predicate: impl Fn() -> bool) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed() < timeout {
+            if predicate() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        predicate()
+    }
+
+    #[test]
+    fn core_version_is_non_empty() {
+        assert_eq!(core_version(), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn returns_typed_errors_without_panicking() {
+        let daemon = SyncDaemon::new();
+        assert!(!daemon.is_running());
+
+        assert!(matches!(
+            daemon.pair_with_qr("{}".to_string()),
+            Err(FfiSyncError::Serialization { .. })
+        ));
+        assert!(matches!(
+            daemon.pair_with_qr(
+                r#"{"v":2,"device_id":"d1","device_name":"PC","lan_ip":"127.0.0.1","port":4433,"cert_fingerprint":"sha256:00","one_time_pin":"123456"}"#.to_string()
+            ),
+            Err(FfiSyncError::Pairing { .. })
+        ));
+        assert!(matches!(daemon.local_addr(), Err(FfiSyncError::NotStarted)));
+        assert!(matches!(
+            daemon.send_notification_reply(
+                "peer-1".to_string(),
+                "n-1".to_string(),
+                "hi".to_string()
+            ),
+            Err(FfiSyncError::NotStarted)
+        ));
+        assert!(matches!(
+            daemon.start_daemon(
+                "".to_string(),
+                "Phone".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::new(TestEvents::default()),
+                }),
+            ),
+            Err(FfiSyncError::InvalidArgument { .. })
+        ));
+        assert!(matches!(
+            daemon.start_daemon(
+                "phone-1".to_string(),
+                "Phone".to_string(),
+                "not-a-socket-addr".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::new(TestEvents::default()),
+                }),
+            ),
+            Err(FfiSyncError::InvalidArgument { .. })
+        ));
+        // Idempotent stop when already stopped
+        daemon.stop_daemon().expect("stop_daemon is idempotent");
+    }
+
+    #[test]
+    fn loopback_daemon_pairing_callbacks_file_and_reply_round_trip() {
+        let pc_events = Arc::new(TestEvents::default());
+        let phone_events = Arc::new(TestEvents::default());
+
+        let pc = SyncDaemon::new();
+        let phone = SyncDaemon::new();
+
+        let pc_addr = pc
+            .start_daemon(
+                "pc-host".to_string(),
+                "Workstation".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::clone(&pc_events),
+                }),
+            )
+            .expect("pc start_daemon");
+        assert!(!pc_addr.is_empty());
+        assert!(pc.is_running());
+
+        let phone_addr = phone
+            .start_daemon(
+                "android-phone".to_string(),
+                "Pixel".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::clone(&phone_events),
+                }),
+            )
+            .expect("phone start_daemon");
+        assert!(!phone_addr.is_empty());
+
+        // Reject double start cleanly
+        assert!(matches!(
+            phone.start_daemon(
+                "android-phone".to_string(),
+                "Pixel".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::clone(&phone_events),
+                }),
+            ),
+            Err(FfiSyncError::AlreadyRunning)
+        ));
+
+        let qr_json = pc
+            .generate_tofu_qr("127.0.0.1".to_string(), "654321".to_string())
+            .expect("generate_tofu_qr");
+        let paired_pc = phone.pair_with_qr(qr_json).expect("pair_with_qr");
+        assert_eq!(paired_pc.device_id, "pc-host");
+        assert_eq!(paired_pc.device_name, "Workstation");
+
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                pc_events
+                    .peers
+                    .lock()
+                    .map(|p| p.iter().any(|info| info.device_id == "android-phone"))
+                    .unwrap_or(false)
+            }),
+            "pc callback should observe connected phone"
+        );
+
+        // Phone forwards notification + device status + clipboard to PC
+        phone
+            .send_notification(
+                "pc-host".to_string(),
+                FfiNotification {
+                    notification_id: "notif-1".to_string(),
+                    app_package: "org.rustylink.chat".to_string(),
+                    app_name: "Chat".to_string(),
+                    title: "Alice".to_string(),
+                    body: "Ping".to_string(),
+                    can_reply: true,
+                    app_icon_png: vec![1, 2, 3],
+                },
+            )
+            .expect("send_notification");
+
+        phone
+            .send_device_status(
+                "pc-host".to_string(),
+                FfiDeviceStatus {
+                    battery_percent: 91,
+                    is_charging: true,
+                    network_type: "wifi".to_string(),
+                },
+            )
+            .expect("send_device_status");
+
+        let sent_clip = phone
+            .send_clipboard(
+                "pc-host".to_string(),
+                b"hello from ffi".to_vec(),
+                "text/plain".to_string(),
+            )
+            .expect("send_clipboard");
+        assert!(sent_clip);
+
+        // PC sends notification reply back to phone
+        pc.send_notification_reply(
+            "android-phone".to_string(),
+            "notif-1".to_string(),
+            "Got it!".to_string(),
+        )
+        .expect("send_notification_reply");
+
+        // Send a temporary file from phone to PC via send_file
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp_path = std::env::temp_dir().join(format!("rustylink_ffi_test_{unique}.bin"));
+        let file_payload = vec![42u8; 130_000];
+        std::fs::write(&temp_path, &file_payload).expect("write temp file");
+
+        let ack = phone
+            .send_file(
+                "pc-host".to_string(),
+                "xfer-1".to_string(),
+                temp_path.to_string_lossy().into_owned(),
+            )
+            .expect("send_file");
+        let _ = std::fs::remove_file(&temp_path);
+
+        assert!(ack.accepted);
+        assert_eq!(ack.next_offset, file_payload.len() as u64);
+
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                let has_notif = pc_events.notifications.lock().is_ok_and(|v| v.len() == 1);
+                let has_status = pc_events.statuses.lock().is_ok_and(|v| v.len() == 1);
+                let has_clip = pc_events.clipboards.lock().is_ok_and(|v| v.len() == 1);
+                let has_file = pc_events.files.lock().is_ok_and(|v| v.len() == 1);
+                let has_reply = phone_events.replies.lock().is_ok_and(|v| v.len() == 1);
+                has_notif && has_status && has_clip && has_file && has_reply
+            }),
+            "expected all Tier 1 callback events to arrive"
+        );
+
+        let pc_clips = pc_events.clipboards.lock().expect("lock clips");
+        assert_eq!(pc_clips[0].1.data, b"hello from ffi");
+        drop(pc_clips);
+
+        // Echo loop check on PC side: re-sending received clipboard is suppressed
+        let echoed = pc
+            .send_clipboard(
+                "android-phone".to_string(),
+                b"hello from ffi".to_vec(),
+                "text/plain".to_string(),
+            )
+            .expect("echo check");
+        assert!(!echoed);
+
+        let pc_files = pc_events.files.lock().expect("lock files");
+        assert_eq!(pc_files[0].1.transfer_id, "xfer-1");
+        assert_eq!(pc_files[0].1.data, file_payload);
+        drop(pc_files);
+
+        let phone_replies = phone_events.replies.lock().expect("lock replies");
+        assert_eq!(phone_replies[0].1.notification_id, "notif-1");
+        assert_eq!(phone_replies[0].1.reply_text, "Got it!");
+        drop(phone_replies);
+
+        // Missing peer produces typed PeerNotConnected error
+        assert!(matches!(
+            phone.send_notification_reply(
+                "missing-peer".to_string(),
+                "n-1".to_string(),
+                "test".to_string()
+            ),
+            Err(FfiSyncError::PeerNotConnected { .. })
+        ));
+
+        // Verify connected_peers, local_fingerprint, send_file_bytes, and disconnect_peer
+        assert!(pc
+            .local_fingerprint()
+            .expect("pc fingerprint")
+            .starts_with("sha256:"));
+        let peers = phone.connected_peers().expect("connected_peers");
+        assert_eq!(peers.len(), 1);
+        assert_eq!(peers[0].device_id, "pc-host");
+
+        let bytes_ack = phone
+            .send_file_bytes(
+                "pc-host".to_string(),
+                "xfer-bytes-2".to_string(),
+                "note.txt".to_string(),
+                b"in-memory transfer".to_vec(),
+            )
+            .expect("send_file_bytes");
+        assert!(bytes_ack.accepted);
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                pc_events.files.lock().is_ok_and(|v| v.len() == 2)
+            }),
+            "expected second file callback"
+        );
+
+        phone
+            .disconnect_peer("pc-host".to_string())
+            .expect("disconnect_peer");
+        assert!(phone.connected_peers().expect("empty peers").is_empty());
+
+        phone.stop_daemon().expect("stop phone");
+        pc.stop_daemon().expect("stop pc");
+        assert!(!phone.is_running());
+        assert!(!pc.is_running());
+    }
+
+    #[tokio::test]
+    async fn safe_when_invoked_and_dropped_inside_tokio_runtime() {
+        let daemon = SyncDaemon::new();
+        let bound = daemon
+            .start_daemon(
+                "tokio-ctx".to_string(),
+                "TokioCtx".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::new(TestEvents::default()),
+                }),
+            )
+            .expect("start inside tokio runtime");
+        assert!(!bound.is_empty());
+        assert!(daemon
+            .connected_peers()
+            .expect("connected_peers inside tokio")
+            .is_empty());
+        drop(daemon);
+    }
 }
