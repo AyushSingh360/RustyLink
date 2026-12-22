@@ -1,26 +1,27 @@
 import {
   BatteryCharging,
   BatteryMedium,
+  Pause,
+  Play,
   Radio,
   ShieldCheck,
   Smartphone,
   Wifi,
-  Zap,
 } from "lucide-react";
 import { truncateDigest } from "../data/mockState";
 import type { DeviceHudState } from "../types/sync";
 
 interface DeviceHudProps {
   device: DeviceHudState;
-  onToggleConnection: () => void;
-  onToggleCharging: () => void;
+  onTogglePauseSync: () => void;
+  onDisconnect: () => void;
   onOpenQrModal: () => void;
 }
 
 export function DeviceHud({
   device,
-  onToggleConnection,
-  onToggleCharging,
+  onTogglePauseSync,
+  onDisconnect,
   onOpenQrModal,
 }: DeviceHudProps) {
   const batteryBarWidth = `${Math.max(4, Math.min(100, device.batteryPercent))}%`;
@@ -43,12 +44,18 @@ export function DeviceHud({
             </h1>
             <span
               className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                device.connected
-                  ? "glass-pill-emerald text-accent-emerald"
-                  : "glass-pill-amber text-accent-amber"
+                device.paused
+                  ? "glass-pill-amber text-accent-amber"
+                  : device.connected
+                    ? "glass-pill-emerald text-accent-emerald"
+                    : "glass-pill-amber text-accent-amber"
               }`}
             >
-              {device.connected ? `QUIC Connected · ${device.rttMs} ms` : "Offline"}
+              {device.paused
+                ? "Sync Paused"
+                : device.connected
+                  ? "QUIC Connected"
+                  : "Awaiting Pair"}
             </span>
           </div>
 
@@ -60,9 +67,15 @@ export function DeviceHud({
                 <BatteryMedium className="h-3.5 w-3.5 text-accent-primary" />
               )}
               <span className="font-medium text-ink-primary">
-                {device.batteryPercent}%
+                {device.connected ? `${device.batteryPercent}%` : "—"}
               </span>
-              <span>{device.isCharging ? "Charging" : "On Battery"}</span>
+              <span>
+                {device.connected
+                  ? device.isCharging
+                    ? "Charging"
+                    : "On Battery"
+                  : "Not paired"}
+              </span>
             </span>
 
             <span className="h-1 w-14 overflow-hidden rounded-full bg-glass-subtle">
@@ -70,7 +83,7 @@ export function DeviceHud({
                 className={`block h-full rounded-full transition-all duration-300 ${
                   device.isCharging ? "bg-accent-emerald" : "bg-accent-primary"
                 }`}
-                style={{ width: batteryBarWidth }}
+                style={{ width: device.connected ? batteryBarWidth : "0%" }}
               />
             </span>
 
@@ -100,7 +113,7 @@ export function DeviceHud({
             <span>Ed25519 TOFU Pin</span>
           </div>
           <div className="font-mono text-[11px] text-ink-primary">
-            {device.tofuVerified ? "Pinned · " : "Unverified · "}
+            {device.tofuVerified ? "Pinned · " : "Local · "}
             {truncateDigest(device.certFingerprint, 14, 6)}
           </div>
         </div>
@@ -108,21 +121,31 @@ export function DeviceHud({
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={onToggleCharging}
-            title="Simulate charging state toggle"
+            onClick={onTogglePauseSync}
             className="glass-pill flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
           >
-            <Zap className="h-3.5 w-3.5 text-accent-amber" />
-            <span>{device.isCharging ? "Unplug" : "Charge"}</span>
+            {device.paused ? (
+              <>
+                <Play className="h-3.5 w-3.5 text-accent-emerald" />
+                <span>Resume Sync</span>
+              </>
+            ) : (
+              <>
+                <Pause className="h-3.5 w-3.5 text-accent-amber" />
+                <span>Pause Sync</span>
+              </>
+            )}
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleConnection}
-            className="glass-pill rounded-lg px-2.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
-          >
-            {device.connected ? "Pause Link" : "Reconnect"}
-          </button>
+          {device.connected && (
+            <button
+              type="button"
+              onClick={onDisconnect}
+              className="glass-pill rounded-lg px-2.5 py-2 text-xs text-ink-secondary hover:text-ink-primary"
+            >
+              Disconnect
+            </button>
+          )}
 
           <button
             type="button"
