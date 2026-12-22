@@ -114,6 +114,11 @@ async fn loopback_tofu_50mb_file_100_notifications_and_clipboard_dedup() {
     let qr_json = qr_generated.to_qr_json().expect("serialize QR");
     let qr_parsed = TofuQrPayload::from_qr_json(&qr_json).expect("parse QR");
 
+    // Explicitly open the time-boxed pairing window before pairing.
+    desktop
+        .open_pairing_window(Duration::from_secs(300), "849201")
+        .expect("open pairing window");
+
     let (accept_res, connect_res) =
         tokio::join!(desktop.accept_session(), phone.pair_and_connect(&qr_parsed));
     let desktop_session = accept_res.expect("desktop accept");
@@ -289,4 +294,258 @@ async fn rejected_on_wrong_tofu_fingerprint() {
 
     phone.close();
     desktop.close();
+}
+
+#[tokio::test]
+async fn rejects_device_id_mismatch_during_handshake() {
+    let desktop_plugins = PluginRegistry::new();
+    let desktop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop"),
+        desktop_plugins,
+    )
+    .await
+    .expect("bind desktop");
+
+    let phone_plugins = PluginRegistry::new();
+    let phone_id = DeviceIdentity::generate("pixel-phone", "Pixel Phone").expect("phone id");
+    let phone = SyncNode::bind(loopback_addr(), phone_id, phone_plugins)
+        .await
+        .expect("bind phone");
+
+    // QR claims to be "wrong-device-id" but points at the phone's port/fingerprint.
+    let mut qr = phone.generate_tofu_qr("127.0.0.1", "111222").expect("qr");
+    qr.device_id = "wrong-device-id".to_string();
+    phone
+        .open_pairing_window(Duration::from_secs(300), "111222")
+        .expect("open window on target");
+
+    let res = desktop.pair_and_connect(&qr).await;
+    assert!(
+        matches!(res, Err(SyncError::Pairing(ref msg)) if msg.contains("device_id")),
+        "paired device_id mismatch must be rejected"
+    );
+
+    phone.close();
+    desktop.close();
+}
+
+#[tokio::test]
+async fn unpinned_client_rejected_when_pairing_window_closed() {
+    let desktop_plugins = PluginRegistry::new();
+    let desktop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop"),
+        desktop_plugins,
+    )
+    .await
+    .expect("bind desktop");
+
+    let laptop_plugins = PluginRegistry::new();
+    let laptop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("laptop", "Laptop").expect("laptop"),
+        laptop_plugins,
+    )
+    .await
+    .expect("bind laptop");
+
+    // No pairing window is opened on the desktop, so its TOFU window is closed.
+    let qr = desktop.generate_tofu_qr("127.0.0.1", "999999").expect("qr");
+
+    let res = laptop.pair_and_connect(&qr).await;
+    assert!(
+        res.is_err(),
+        "unpinned client cert must be rejected when window is closed"
+    );
+
+    laptop.close();
+    desktop.close();
+}
+
+#[tokio::test]
+async fn wrong_pin_rejected_via_pair_and_connect() {
+    let desktop_plugins = PluginRegistry::new();
+    let desktop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop"),
+        desktop_plugins,
+    )
+    .await
+    .expect("bind desktop");
+
+    let phone_plugins = PluginRegistry::new();
+    let phone = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("pixel-phone", "Pixel Phone").expect("phone"),
+        phone_plugins,
+    )
+    .await
+    .expect("bind phone");
+
+    // Window is open for "correctpin", but the QR carries "wrongpin".
+    let qr = desktop
+        .generate_tofu_qr("127.0.0.1", "wrongpin")
+        .expect("qr");
+    desktop
+        .open_pairing_window(Duration::from_secs(300), "correctpin")
+        .expect("open window");
+
+    let res = phone.pair_and_connect(&qr).await;
+    assert!(res.is_err(), "wrong one-time PIN must be rejected");
+
+    phone.close();
+    desktop.close();
+}
+
+#[tokio::test]
+async fn repeated_wrong_pins_lock_out_pairing_window_end_to_end() {
+    let desktop_plugins = PluginRegistry::new();
+    let desktop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop"),
+        desktop_plugins,
+    )
+    .await
+    .expect("bind desktop");
+
+    let phone_plugins = PluginRegistry::new();
+    let phone = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("pixel-phone", "Pixel Phone").expect("phone"),
+        phone_plugins,
+    )
+    .await
+    .expect("bind phone");
+
+    desktop
+        .open_pairing_window(Duration::from_secs(300), "correctpin")
+        .expect("open window");
+    let bad_qr = desktop
+        .generate_tofu_qr("127.0.0.1", "wrongpin")
+        .expect("bad qr");
+
+    for _ in 0..sync_core::pairing::MAX_FAILED_PAIRING_ATTEMPTS {
+        let res = phone.pair_and_connect(&bad_qr).await;
+        assert!(res.is_err(), "wrong PIN attempt must fail");
+    }
+
+    // Subsequent attempt with the right PIN must fail because the window locked out.
+    let good_qr = desktop
+        .generate_tofu_qr("127.0.0.1", "correctpin")
+        .expect("good qr");
+    let locked = phone.pair_and_connect(&good_qr).await;
+    assert!(
+        locked.is_err(),
+        "pairing window must stay locked after repeated wrong PINs"
+    );
+
+    phone.close();
+    desktop.close();
+}
+
+#[tokio::test]
+async fn forged_large_frame_length_eof_errors_without_preallocating() {
+    use quinn::Endpoint;
+    use sync_core::framing::{read_envelope, MAX_FRAME_BYTES};
+
+    let server_id = DeviceIdentity::generate("frame-server", "Frame Server").expect("server id");
+    let server_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
+    let server_endpoint = Endpoint::server(
+        build_framing_test_server_config(&server_id).expect("server config"),
+        server_addr,
+    )
+    .expect("server endpoint");
+    let server_port = server_endpoint.local_addr().expect("server port").port();
+
+    let client_id = DeviceIdentity::generate("frame-client", "Frame Client").expect("client id");
+    let client_endpoint =
+        Endpoint::client("0.0.0.0:0".parse().expect("client bind")).expect("client endpoint");
+
+    let peer_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), server_port);
+    let server_name = "frame-server.rustylink.local";
+    let client_config = build_framing_test_client_config(&client_id, &server_id.fingerprint)
+        .expect("client config");
+
+    let (client_res, server_res) = tokio::join!(
+        async {
+            client_endpoint
+                .connect_with(client_config, peer_addr, server_name)
+                .expect("connect")
+                .await
+        },
+        async {
+            let incoming = server_endpoint.accept().await.expect("accept");
+            incoming.await
+        }
+    );
+    let conn = client_res.expect("client connect");
+    let sconn = server_res.expect("server accept");
+
+    let (mut send, _recv) = conn.open_bi().await.expect("open bi");
+
+    // Advertise a forged MAX_FRAME_BYTES length, then close without sending payload.
+    send.write_all(&(MAX_FRAME_BYTES as u32).to_be_bytes())
+        .await
+        .expect("write length");
+    let _ = send.finish();
+
+    let (_ssend, mut srecv) = sconn.accept_bi().await.expect("accept bi");
+
+    let result = tokio::time::timeout(Duration::from_secs(5), read_envelope(&mut srecv))
+        .await
+        .expect("read_envelope must not hang on forged length + EOF");
+    assert!(
+        matches!(result, Err(SyncError::Protocol(_))),
+        "forged length + EOF must return SyncError::Protocol, got {result:?}"
+    );
+
+    conn.close(0u32.into(), b"done");
+    server_endpoint.close(0u32.into(), b"done");
+    client_endpoint.close(0u32.into(), b"done");
+}
+
+fn build_framing_test_server_config(
+    identity: &DeviceIdentity,
+) -> Result<quinn::ServerConfig, SyncError> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|err| SyncError::Tls(err.to_string()))?
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![identity.cert_der.clone()],
+            identity.key_der.clone_key(),
+        )
+        .map_err(|err| SyncError::Tls(err.to_string()))?;
+    let quic_tls = quinn::crypto::rustls::QuicServerConfig::try_from(tls)
+        .map_err(|err| SyncError::Tls(err.to_string()))?;
+    let mut sc = quinn::ServerConfig::with_crypto(Arc::new(quic_tls));
+    let mut tc = quinn::TransportConfig::default();
+    tc.max_concurrent_bidi_streams(256u32.into());
+    sc.transport_config(Arc::new(tc));
+    Ok(sc)
+}
+
+fn build_framing_test_client_config(
+    identity: &DeviceIdentity,
+    expected_server_fp: &str,
+) -> Result<quinn::ClientConfig, SyncError> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let server_verifier = Arc::new(sync_core::pairing::PinnedServerCertVerifier::new(
+        expected_server_fp,
+    ));
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|err| SyncError::Tls(err.to_string()))?
+        .dangerous()
+        .with_custom_certificate_verifier(server_verifier)
+        .with_client_auth_cert(
+            vec![identity.cert_der.clone()],
+            identity.key_der.clone_key(),
+        )
+        .map_err(|err| SyncError::Tls(err.to_string()))?;
+    let quic_tls = quinn::crypto::rustls::QuicClientConfig::try_from(tls)
+        .map_err(|err| SyncError::Tls(err.to_string()))?;
+    Ok(quinn::ClientConfig::new(Arc::new(quic_tls)))
 }
