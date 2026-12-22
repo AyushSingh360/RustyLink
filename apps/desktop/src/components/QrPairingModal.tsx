@@ -1,74 +1,36 @@
-import { Check, Copy, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Check, Clock, Copy, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useMemo, useState } from "react";
 import type { TofuQrPayload } from "../types/sync";
 
 interface QrPairingModalProps {
   open: boolean;
-  payload: TofuQrPayload;
+  payload: TofuQrPayload | null;
+  expiresAtMs: number | null;
+  loading?: boolean;
+  error?: string | null;
   onClose: () => void;
   onRegeneratePin: () => void;
 }
 
-const MATRIX_SIZE = 25;
-
-function isFinderCell(row: number, col: number): boolean | null {
-  const corners = [
-    [0, 0],
-    [0, MATRIX_SIZE - 7],
-    [MATRIX_SIZE - 7, 0],
-  ];
-  for (const [top, left] of corners) {
-    const dr = row - top;
-    const dc = col - left;
-    if (dr >= 0 && dr < 7 && dc >= 0 && dc < 7) {
-      if (dr === 0 || dr === 6 || dc === 0 || dc === 6) return true;
-      if (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4) return true;
-      return false;
-    }
-    // 1-cell quiet separator around finder pattern
-    if (dr >= -1 && dr <= 7 && dc >= -1 && dc <= 7) {
-      return false;
-    }
-  }
-  return null;
-}
-
-function buildQrPreviewMatrix(seedInput: string): boolean[][] {
-  let hash = 2166136261;
-  for (let i = 0; i < seedInput.length; i += 1) {
-    hash ^= seedInput.charCodeAt(i);
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-
-  const grid: boolean[][] = [];
-  for (let r = 0; r < MATRIX_SIZE; r += 1) {
-    const row: boolean[] = [];
-    for (let c = 0; c < MATRIX_SIZE; c += 1) {
-      const finder = isFinderCell(r, c);
-      if (finder !== null) {
-        row.push(finder);
-        continue;
-      }
-      if (r === 6 || c === 6) {
-        row.push((r + c) % 2 === 0);
-        continue;
-      }
-      const charCode = seedInput.charCodeAt((r * MATRIX_SIZE + c) % seedInput.length);
-      hash = (Math.imul(hash ^ (charCode + r * 31 + c * 17), 0x45d9f3b) + 1013904223) >>> 0;
-      row.push((hash & 1) === 1);
-    }
-    grid.push(row);
-  }
-  return grid;
+function formatRemaining(ms: number): string {
+  const totalSecs = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
 export function QrPairingModal({
   open,
   payload,
+  expiresAtMs,
+  loading = false,
+  error = null,
   onClose,
   onRegeneratePin,
 }: QrPairingModalProps) {
   const [copiedJson, setCopiedJson] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (!open) return;
@@ -79,16 +41,32 @@ export function QrPairingModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
 
-  const jsonPreview = useMemo(() => JSON.stringify(payload, null, 2), [payload]);
-  const qrMatrix = useMemo(() => buildQrPreviewMatrix(JSON.stringify(payload)), [payload]);
+  useEffect(() => {
+    if (!open || !expiresAtMs) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [open, expiresAtMs]);
+
+  const compactJson = useMemo(() => (payload ? JSON.stringify(payload) : ""), [payload]);
+  const jsonPreview = useMemo(
+    () => (payload ? JSON.stringify(payload, null, 2) : ""),
+    [payload]
+  );
 
   if (!open) return null;
 
+  const remainingMs = expiresAtMs ? Math.max(0, expiresAtMs - nowMs) : 0;
+  const expired = Boolean(expiresAtMs && remainingMs <= 0);
+
   const handleCopyJson = async () => {
+    if (!jsonPreview) return;
     try {
       await navigator.clipboard.writeText(jsonPreview);
     } catch {
-      // Clipboard fallback ignored when browser denies permission
+      // Clipboard fallback ignored when permission is denied
     }
     setCopiedJson(true);
     setTimeout(() => setCopiedJson(false), 1500);
@@ -114,7 +92,7 @@ export function QrPairingModal({
                 Ed25519 TOFU QR Pairing
               </h2>
               <p className="text-[11px] text-ink-muted">
-                Scan with Android CameraX to pin certificate &amp; exchange mTLS handshake
+                Pairing window stays open only while this modal is active
               </p>
             </div>
           </div>
@@ -129,59 +107,72 @@ export function QrPairingModal({
           </button>
         </div>
 
+        {error && (
+          <div className="mb-3 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-3 py-2 text-xs text-accent-rose">
+            {error}
+          </div>
+        )}
+
         <div className="grid gap-4 md:grid-cols-[220px_1fr]">
-          {/* QR Matrix Preview */}
+          {/* Scannable QR Code */}
           <div className="glass-item flex flex-col items-center justify-center gap-3 p-4">
             <div className="rounded-xl bg-white p-2.5 shadow-sm">
-              <svg
-                viewBox={`0 0 ${MATRIX_SIZE} ${MATRIX_SIZE}`}
-                className="h-40 w-40"
-                role="img"
-                aria-label="TofuQrPayload preview QR matrix"
-              >
-                {qrMatrix.map((row, r) =>
-                  row.map((filled, c) =>
-                    filled ? (
-                      <rect
-                        key={`${r}-${c}`}
-                        x={c}
-                        y={r}
-                        width={1}
-                        height={1}
-                        fill="#0f172a"
-                      />
-                    ) : null
-                  )
-                )}
-              </svg>
+              {loading || !payload ? (
+                <div className="flex h-40 w-40 items-center justify-center text-xs text-slate-600">
+                  Generating QR...
+                </div>
+              ) : (
+                <QRCodeSVG
+                  value={compactJson}
+                  size={160}
+                  level="M"
+                  bgColor="#ffffff"
+                  fgColor="#0f172a"
+                />
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 rounded-full px-3 py-1 glass-pill-active">
               <KeyRound className="h-3.5 w-3.5 text-accent-primary" />
               <span className="font-mono text-xs font-semibold tracking-widest text-ink-primary">
-                PIN {payload.one_time_pin}
+                PIN {payload ? payload.one_time_pin : "------"}
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={onRegeneratePin}
-              className="glass-pill inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink-primary"
-            >
-              <RefreshCw className="h-3 w-3 text-accent-primary" />
-              <span>Rotate PIN</span>
-            </button>
+            <div className="flex items-center gap-2 text-[11px]">
+              <span
+                className={`inline-flex items-center gap-1 font-mono ${
+                  expired ? "text-accent-rose" : "text-accent-emerald"
+                }`}
+              >
+                <Clock className="h-3 w-3" />
+                {expired ? "Expired" : formatRemaining(remainingMs)}
+              </span>
+
+              <button
+                type="button"
+                onClick={onRegeneratePin}
+                disabled={loading}
+                className="glass-pill inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink-primary"
+              >
+                <RefreshCw className="h-3 w-3 text-accent-primary" />
+                <span>Regenerate</span>
+              </button>
+            </div>
           </div>
 
-          {/* TofuQrPayload JSON Contract Preview */}
+          {/* TofuQrPayload JSON Contract */}
           <div className="flex min-w-0 flex-col gap-2.5">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[11px] text-ink-secondary">
-                TofuQrPayload (v{payload.v} · {payload.lan_ip}:{payload.port})
+                {payload
+                  ? `TofuQrPayload (v${payload.v} · ${payload.lan_ip}:${payload.port})`
+                  : "Waiting for pairing payload..."}
               </span>
               <button
                 type="button"
                 onClick={handleCopyJson}
+                disabled={!payload}
                 className="glass-pill inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:text-ink-primary"
               >
                 {copiedJson ? (
@@ -199,13 +190,22 @@ export function QrPairingModal({
             </div>
 
             <pre className="glass-input glass-scroll max-h-48 overflow-auto rounded-xl p-3 font-mono text-[11px] leading-relaxed text-ink-primary">
-              {jsonPreview}
+              {jsonPreview || "{}"}
             </pre>
 
             <ol className="glass-item space-y-1 p-3 text-[11px] text-ink-secondary">
-              <li>1. Phone scans QR and connects over QUIC to {payload.lan_ip}:{payload.port}.</li>
-              <li>2. Client verifies server TLS SHA-256 matches <span className="font-mono text-ink-primary">cert_fingerprint</span>.</li>
-              <li>3. Desktop validates <span className="font-mono text-ink-primary">one_time_pin</span> and pins client certificate.</li>
+              <li>
+                1. Phone scans QR and connects over QUIC to{" "}
+                {payload ? `${payload.lan_ip}:${payload.port}` : "LAN endpoint"}.
+              </li>
+              <li>
+                2. Client verifies server TLS SHA-256 matches{" "}
+                <span className="font-mono text-ink-primary">cert_fingerprint</span>.
+              </li>
+              <li>
+                3. Desktop validates <span className="font-mono text-ink-primary">one_time_pin</span>,
+                pins client cert, and auto-closes the pairing window.
+              </li>
             </ol>
           </div>
         </div>
