@@ -3,10 +3,11 @@
 use crate::clipboard::ClipboardGuard;
 use crate::error::SyncError;
 use crate::framing::{
-    now_millis, read_envelope, read_stream_type, write_envelope, write_stream_type, StreamType,
+    now_millis, read_envelope, read_envelope_with_limit, read_stream_type, write_envelope,
+    write_stream_type, StreamType, MAX_HANDSHAKE_FRAME_BYTES,
 };
 use crate::pairing::{
-    cert_fingerprint, sha256_hex, DeviceIdentity, PinnedServerCertVerifier, TofuClientCertVerifier,
+    cert_fingerprint, DeviceIdentity, PinnedServerCertVerifier, TofuClientCertVerifier,
     TofuQrPayload, TrustedPeers,
 };
 use crate::plugin::PluginRegistry;
@@ -27,6 +28,9 @@ use sync_proto::v1::{
 };
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, warn};
+
+/// Timeout enforced on pre-authentication handshake reads.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Active QUIC session with an authenticated, certificate-pinned peer.
 #[derive(Clone)]
@@ -219,7 +223,8 @@ impl SyncNode {
         Arc::clone(&self.trusted_peers)
     }
 
-    /// Generates a TOFU QR pairing payload and registers `one_time_pin` for incoming pairing.
+    /// Generates a TOFU QR pairing payload. Call [`SyncNode::open_pairing_window`]
+    /// explicitly before expecting incoming TOFU connections.
     pub fn generate_tofu_qr(
         &self,
         lan_ip: impl Into<String>,
@@ -227,7 +232,6 @@ impl SyncNode {
     ) -> Result<TofuQrPayload, SyncError> {
         let pin = one_time_pin.into();
         let port = self.local_addr()?.port();
-        self.trusted_peers.add_one_time_pin(pin.clone());
 
         Ok(TofuQrPayload {
             v: PROTOCOL_VERSION,
@@ -240,6 +244,21 @@ impl SyncNode {
         })
     }
 
+    /// Opens a time-boxed pairing window so an incoming TOFU handshake using `pin`
+    /// can complete within `ttl`. Call explicitly before `pair_and_connect`.
+    pub fn open_pairing_window(
+        &self,
+        ttl: Duration,
+        pin: impl Into<String>,
+    ) -> Result<(), SyncError> {
+        self.trusted_peers.open_pairing_window(ttl, pin)
+    }
+
+    /// Closes the pairing window, rejecting any further TOFU handshakes.
+    pub fn close_pairing_window(&self) {
+        self.trusted_peers.close_pairing_window();
+    }
+
     /// Waits for and returns the next authenticated incoming [`PeerSession`].
     pub async fn accept_session(&self) -> Result<PeerSession, SyncError> {
         let mut rx = self.incoming_sessions.lock().await;
@@ -247,7 +266,8 @@ impl SyncNode {
     }
 
     /// Pairs with and connects to a remote peer described by `qr`, verifying its TLS
-    /// certificate fingerprint against `qr.cert_fingerprint`.
+    /// certificate fingerprint against `qr.cert_fingerprint` and confirming
+    /// `peer_hs.device_id == qr.device_id`.
     pub async fn pair_and_connect(&self, qr: &TofuQrPayload) -> Result<PeerSession, SyncError> {
         let addr = qr.socket_addr()?;
         let client_config = build_client_config(&self.identity, &qr.cert_fingerprint)?;
@@ -282,9 +302,14 @@ impl SyncNode {
         };
         write_envelope(&mut send, &hs).await?;
 
-        let reply_env = read_envelope(&mut recv).await?.ok_or_else(|| {
-            SyncError::Pairing("peer closed control stream during handshake".into())
-        })?;
+        let reply_env = tokio::time::timeout(
+            HANDSHAKE_TIMEOUT,
+            read_envelope_with_limit(&mut recv, MAX_HANDSHAKE_FRAME_BYTES),
+        )
+        .await
+        .map_err(|_| SyncError::Pairing("timed out waiting for Handshake reply".to_string()))??
+        .ok_or_else(|| SyncError::Pairing("peer closed control stream during handshake".into()))?;
+
         let peer_hs = match reply_env.payload {
             Some(envelope::Payload::Handshake(h)) => h,
             _ => {
@@ -298,6 +323,21 @@ impl SyncNode {
             connection.close(1u32.into(), b"handshake rejected");
             return Err(SyncError::Pairing(
                 "peer rejected TOFU handshake".to_string(),
+            ));
+        }
+
+        if peer_hs.protocol_version != PROTOCOL_VERSION {
+            connection.close(1u32.into(), b"protocol version mismatch");
+            return Err(SyncError::Pairing(format!(
+                "incompatible protocol version: {}",
+                peer_hs.protocol_version
+            )));
+        }
+
+        if peer_hs.device_id != qr.device_id {
+            connection.close(1u32.into(), b"device id mismatch");
+            return Err(SyncError::Pairing(
+                "paired peer device_id does not match QR payload".to_string(),
             ));
         }
 
@@ -318,6 +358,7 @@ impl SyncNode {
 
         spawn_session_loops(
             connection,
+            self.identity.device_id.clone(),
             peer_hs.device_id,
             send_arc,
             recv,
@@ -347,16 +388,23 @@ async fn handle_incoming_connection(
     let peer_fp = extract_peer_fingerprint(&connection)?;
 
     let (mut send, mut recv) = connection.accept_bi().await?;
-    let stream_type = read_stream_type(&mut recv).await?;
+    let stream_type = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_stream_type(&mut recv))
+        .await
+        .map_err(|_| SyncError::Pairing("timed out waiting for stream type".to_string()))??;
     if stream_type != StreamType::Control {
         return Err(SyncError::Protocol(
             "first incoming stream must be Control (0x01)".to_string(),
         ));
     }
 
-    let first_env = read_envelope(&mut recv)
-        .await?
-        .ok_or_else(|| SyncError::Pairing("client closed before Handshake".into()))?;
+    let first_env = tokio::time::timeout(
+        HANDSHAKE_TIMEOUT,
+        read_envelope_with_limit(&mut recv, MAX_HANDSHAKE_FRAME_BYTES),
+    )
+    .await
+    .map_err(|_| SyncError::Pairing("timed out waiting for Handshake".to_string()))??
+    .ok_or_else(|| SyncError::Pairing("client closed before Handshake".into()))?;
+
     let hs = match first_env.payload {
         Some(envelope::Payload::Handshake(h)) => h,
         _ => {
@@ -366,8 +414,28 @@ async fn handle_incoming_connection(
         }
     };
 
+    if hs.device_id.trim().is_empty() || hs.device_id == identity.device_id {
+        connection.close(1u32.into(), b"invalid device id");
+        return Err(SyncError::Pairing(
+            "peer presented empty or colliding device_id".to_string(),
+        ));
+    }
+
+    if hs.protocol_version != PROTOCOL_VERSION {
+        connection.close(1u32.into(), b"protocol version mismatch");
+        return Err(SyncError::Pairing(format!(
+            "unsupported protocol version: {}",
+            hs.protocol_version
+        )));
+    }
+
     let already_pinned = trusted_peers.verify_device_pin(&hs.device_id, &peer_fp);
-    let pin_ok = !already_pinned && trusted_peers.consume_one_time_pin(&hs.one_time_pin);
+    let pin_ok = if already_pinned {
+        true
+    } else {
+        // Require an open, time-boxed pairing window and a valid one-time PIN.
+        trusted_peers.verify_pairing_pin(&hs.one_time_pin).is_ok()
+    };
 
     if !already_pinned && !pin_ok {
         let reject = Envelope {
@@ -389,7 +457,7 @@ async fn handle_incoming_connection(
         )));
     }
 
-    if pin_ok {
+    if pin_ok && !already_pinned {
         trusted_peers.pin_peer(hs.device_id.clone(), peer_fp.clone());
     }
 
@@ -408,7 +476,7 @@ async fn handle_incoming_connection(
 
     let send_arc = Arc::new(Mutex::new(send));
     let session = PeerSession {
-        local_device_id: identity.device_id,
+        local_device_id: identity.device_id.clone(),
         peer_device_id: hs.device_id.clone(),
         peer_device_name: hs.device_name,
         peer_fingerprint: peer_fp,
@@ -420,6 +488,7 @@ async fn handle_incoming_connection(
 
     spawn_session_loops(
         connection,
+        identity.device_id,
         hs.device_id,
         send_arc,
         recv,
@@ -431,8 +500,10 @@ async fn handle_incoming_connection(
     Ok(session)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_session_loops(
     connection: Connection,
+    local_device_id: String,
     peer_device_id: String,
     control_send: Arc<Mutex<SendStream>>,
     mut control_recv: RecvStream,
@@ -442,6 +513,7 @@ fn spawn_session_loops(
 ) {
     // Control stream loop
     let ctrl_peer = peer_device_id.clone();
+    let ctrl_local = local_device_id;
     let ctrl_plugins = plugins.clone();
     tokio::spawn(async move {
         let mut msg_seq = 10_000u64;
@@ -490,18 +562,22 @@ fn spawn_session_loops(
                                     warn!("notification_reply plugin error: {err}");
                                 }
                             }
-                            envelope::Payload::Clipboard(mut clip) => {
-                                if clip.sha256.is_empty() {
-                                    clip.sha256 = sha256_hex(&clip.data);
-                                }
-                                if clipboard_guard.accept_incoming(&clip) {
+                            envelope::Payload::Clipboard(clip) => {
+                                if clip.source_device_id != ctrl_peer
+                                    || clip.source_device_id == ctrl_local
+                                {
+                                    debug!(
+                                        "dropped clipboard with mismatched source_device_id '{}' from {ctrl_peer}",
+                                        clip.source_device_id
+                                    );
+                                } else if clipboard_guard.accept_incoming(&clip) {
                                     if let Err(err) =
                                         ctrl_plugins.dispatch_clipboard(&ctrl_peer, clip).await
                                     {
                                         warn!("clipboard plugin error: {err}");
                                     }
                                 } else {
-                                    debug!("dropped duplicate/echoed clipboard from {ctrl_peer}");
+                                    debug!("dropped duplicate/invalid clipboard from {ctrl_peer}");
                                 }
                             }
                             _ => {
@@ -530,7 +606,7 @@ fn spawn_session_loops(
                     tokio::spawn(async move {
                         match read_stream_type(&mut recv).await {
                             Ok(StreamType::FileTransfer) => {
-                                match receive_file_stream(send, recv, resume).await {
+                                match receive_file_stream(&peer_id, send, recv, resume).await {
                                     Ok(completed) => {
                                         if let Err(err) = plugins
                                             .dispatch_file_received(&peer_id, completed)
@@ -587,7 +663,8 @@ fn build_server_config(
     trusted_peers: Arc<TrustedPeers>,
 ) -> Result<ServerConfig, SyncError> {
     let provider = Arc::new(default_provider());
-    let client_verifier = Arc::new(TofuClientCertVerifier::new(trusted_peers, true));
+    let client_verifier =
+        Arc::new(TofuClientCertVerifier::new(trusted_peers).with_tofu_pairing_window());
     let tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|err| SyncError::Tls(err.to_string()))?
