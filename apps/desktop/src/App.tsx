@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DeviceHud } from "./components/DeviceHud";
 import { FileDropZone } from "./components/FileDropZone";
@@ -6,15 +6,20 @@ import { NotificationsPanel } from "./components/NotificationsPanel";
 import { QrPairingModal } from "./components/QrPairingModal";
 import { Titlebar } from "./components/Titlebar";
 import {
-  computeSha256Hex,
-  FILE_CHUNK_BYTES,
-  generateOneTimePin,
-  INITIAL_CLIPBOARD,
-  INITIAL_DEVICE_HUD,
-  INITIAL_NOTIFICATIONS,
-  INITIAL_QR_PAYLOAD,
-  INITIAL_TRANSFERS,
-} from "./data/mockState";
+  cancelFileTransferIpc,
+  closePairingWindow,
+  disconnectPeerIpc,
+  getDaemonSnapshot,
+  openPairingWindow,
+  pickFilesNative,
+  sendClipboardTextIpc,
+  sendFileIpc,
+  sendNotificationReplyIpc,
+  setSyncPausedIpc,
+  subscribeToNativeFileDrop,
+  subscribeToSyncEvents,
+  triggerDesktopToast,
+} from "./lib/tauriSync";
 import {
   closeAppWindow,
   minimizeAppWindow,
@@ -25,11 +30,20 @@ import type {
   ClipboardState,
   DeviceHudState,
   FileTransferItem,
+  PairingQrResponse,
   SyncNotification,
-  TofuQrPayload,
 } from "./types/sync";
 
 const REDUCED_TRANSPARENCY_KEY = "rustylink:reduced-transparency";
+
+function monogramFor(appName: string): string {
+  const letters = appName
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+  return (letters || "RL").slice(0, 2);
+}
 
 export function App() {
   const [reducedTransparency, setReducedTransparency] = useState<boolean>(() => {
@@ -40,14 +54,42 @@ export function App() {
     }
   });
   const [isMaximized, setIsMaximized] = useState(false);
-  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const [device, setDevice] = useState<DeviceHudState>(INITIAL_DEVICE_HUD);
-  const [notifications, setNotifications] =
-    useState<SyncNotification[]>(INITIAL_NOTIFICATIONS);
-  const [clipboard, setClipboard] = useState<ClipboardState>(INITIAL_CLIPBOARD);
-  const [transfers, setTransfers] = useState<FileTransferItem[]>(INITIAL_TRANSFERS);
-  const [qrPayload, setQrPayload] = useState<TofuQrPayload>(INITIAL_QR_PAYLOAD);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrResponse, setQrResponse] = useState<PairingQrResponse | null>(null);
+
+  const [device, setDevice] = useState<DeviceHudState>({
+    connected: false,
+    paused: false,
+    deviceId: "",
+    deviceName: "No Phone Paired",
+    batteryPercent: 0,
+    isCharging: false,
+    networkType: "LAN",
+    mdnsService: "_rustylink._udp.local.",
+    peerAddress: "0.0.0.0:44330",
+    certFingerprint: "sha256:pending",
+    tofuVerified: false,
+  });
+
+  const [notifications, setNotifications] = useState<SyncNotification[]>([]);
+  const [clipboard, setClipboard] = useState<ClipboardState>({
+    source_device_id: "",
+    sourceDeviceName: "Local PC",
+    sha256: "",
+    mime_type: "text/plain",
+    text: "",
+    updatedAtLabel: "Idle",
+    loopGuardActive: true,
+    debounceSeconds: 3,
+    suppressedEchoCount: 0,
+    lastEventNote: "arboard watcher active",
+  });
+  const [transfers, setTransfers] = useState<FileTransferItem[]>([]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -59,45 +101,192 @@ export function App() {
         reducedTransparency ? "true" : "false"
       );
     } catch {
-      // Ignore storage errors in restricted contexts
+      // Ignore storage errors
     }
   }, [reducedTransparency]);
 
   useEffect(() => {
     void queryIsMaximized().then(setIsMaximized);
+
+    void getDaemonSnapshot()
+      .then((snap) => {
+        if (!snap) return;
+        setDevice((prev) => ({
+          ...prev,
+          paused: snap.paused,
+          mdnsService: snap.mdns_service,
+          peerAddress: snap.local_addr,
+          certFingerprint: snap.connected_peer
+            ? snap.connected_peer.peer_fingerprint
+            : snap.local_fingerprint,
+          connected: Boolean(snap.connected_peer?.connected),
+          deviceId: snap.connected_peer?.peer_device_id ?? "",
+          deviceName: snap.connected_peer?.peer_device_name ?? "No Phone Paired",
+          tofuVerified: Boolean(snap.connected_peer?.connected),
+        }));
+        setClipboard((prev) => ({
+          ...prev,
+          debounceSeconds: snap.debounce_seconds,
+        }));
+      })
+      .catch((err) => {
+        setErrorBanner(String(err));
+      });
   }, []);
 
-  // Mock 64 KB chunk progression for active transfers
+  const handleQueueFiles = useCallback(
+    async (paths: string[]) => {
+      setErrorBanner(null);
+      for (const path of paths) {
+        try {
+          await sendFileIpc(path, device.deviceId || undefined);
+        } catch (err) {
+          setErrorBanner(String(err));
+        }
+      }
+    },
+    [device.deviceId]
+  );
+
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setTransfers((prev) =>
-        prev.map((tx) => {
-          if (tx.status !== "transferring") return tx;
-          const nextBytes = Math.min(tx.total_size, tx.bytes_transferred + tx.chunk_size * 4);
-          return {
-            ...tx,
-            bytes_transferred: nextBytes,
-            status: nextBytes >= tx.total_size ? "completed" : "transferring",
+    let cleanupEvents: (() => void) | undefined;
+    let cleanupDrop: (() => void) | undefined;
+
+    void subscribeToSyncEvents({
+      onPeerConnection: (evt) => {
+        setDevice((prev) => ({
+          ...prev,
+          connected: evt.connected,
+          deviceId: evt.connected ? evt.peer_device_id : "",
+          deviceName: evt.connected ? evt.peer_device_name : "No Phone Paired",
+          certFingerprint: evt.connected ? evt.peer_fingerprint : prev.certFingerprint,
+          tofuVerified: evt.connected,
+        }));
+      },
+      onDeviceStatus: (evt) => {
+        setDevice((prev) => ({
+          ...prev,
+          batteryPercent: evt.battery_percent,
+          isCharging: evt.is_charging,
+          networkType: evt.network_type || prev.networkType,
+        }));
+      },
+      onNotification: (evt) => {
+        const item: SyncNotification = {
+          notification_id: evt.notification_id,
+          app_package: evt.app_package,
+          app_name: evt.app_name || evt.app_package,
+          title: evt.title,
+          body: evt.body,
+          can_reply: evt.can_reply,
+          timestampLabel: "Just now",
+          monogram: monogramFor(evt.app_name || evt.app_package),
+        };
+        setNotifications((prev) => [item, ...prev]);
+        void triggerDesktopToast(`${item.app_name}: ${item.title}`, item.body);
+      },
+      onClipboard: (evt) => {
+        setClipboard((prev) => ({
+          ...prev,
+          source_device_id: evt.source_device_id,
+          sourceDeviceName: evt.source_device_name,
+          sha256: evt.sha256,
+          mime_type: evt.mime_type,
+          text: evt.text,
+          updatedAtLabel: "Just now",
+          lastEventNote: evt.note,
+        }));
+      },
+      onTransferProgress: (evt) => {
+        setTransfers((prev) => {
+          const idx = prev.findIndex((t) => t.transfer_id === evt.transfer_id);
+          const nextItem: FileTransferItem = {
+            transfer_id: evt.transfer_id,
+            file_name: evt.file_name || (idx >= 0 ? prev[idx].file_name : evt.transfer_id),
+            total_size: evt.total_size || (idx >= 0 ? prev[idx].total_size : 0),
+            bytes_transferred: evt.bytes_transferred,
+            chunk_size: evt.chunk_size,
+            sha256: evt.sha256 || (idx >= 0 ? prev[idx].sha256 : ""),
+            status: evt.status,
+            direction: evt.direction,
+            error_message: evt.error_message ?? undefined,
           };
-        })
-      );
-    }, 650);
-    return () => window.clearInterval(timer);
-  }, []);
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = nextItem;
+            return copy;
+          }
+          return [nextItem, ...prev];
+        });
+      },
+      onSyncPaused: (paused) => {
+        setDevice((prev) => ({ ...prev, paused }));
+      },
+      onPairingCompleted: () => {
+        // Pairing window already auto-closed in sync-core; close QR modal cleanly.
+        setQrModalOpen(false);
+        setQrResponse(null);
+      },
+    }).then((unlisten) => {
+      cleanupEvents = unlisten;
+    });
+
+    void subscribeToNativeFileDrop(
+      (hovering) => setIsDraggingFiles(hovering),
+      (paths) => void handleQueueFiles(paths)
+    ).then((unlisten) => {
+      cleanupDrop = unlisten;
+    });
+
+    return () => {
+      cleanupEvents?.();
+      cleanupDrop?.();
+    };
+  }, [handleQueueFiles]);
+
+  const handleOpenQrModal = async () => {
+    setQrModalOpen(true);
+    setQrLoading(true);
+    setQrError(null);
+    try {
+      const res = await openPairingWindow(120);
+      setQrResponse(res);
+    } catch (err) {
+      setQrError(String(err));
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  const handleCloseQrModal = () => {
+    setQrModalOpen(false);
+    setQrResponse(null);
+    void closePairingWindow();
+  };
 
   const handleToggleMaximize = async () => {
     const next = await toggleMaximizeAppWindow();
     setIsMaximized(next);
   };
 
-  const handleSendReply = (notificationId: string, replyText: string) => {
-    setNotifications((prev) =>
-      prev.map((item) =>
-        item.notification_id === notificationId
-          ? { ...item, replySent: replyText }
-          : item
-      )
-    );
+  const handleSendReply = async (notificationId: string, replyText: string) => {
+    setErrorBanner(null);
+    try {
+      await sendNotificationReplyIpc(
+        notificationId,
+        replyText,
+        device.deviceId || undefined
+      );
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.notification_id === notificationId
+            ? { ...item, replySent: replyText }
+            : item
+        )
+      );
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
   };
 
   const handleDismissNotification = (notificationId: string) => {
@@ -106,100 +295,56 @@ export function App() {
     );
   };
 
-  const handleSimulateIncomingNotification = () => {
-    const id = `notif-${Date.now()}`;
-    const incoming: SyncNotification = {
-      notification_id: id,
-      app_package: "com.whatsapp",
-      app_name: "WhatsApp",
-      title: "Alex Rivera",
-      body: "Can you drop the desktop build onto the shared folder?",
-      can_reply: true,
-      timestampLabel: "Just now",
-      monogram: "WA",
-    };
-    setNotifications((prev) => [incoming, ...prev]);
+  const handleSendClipboardText = async (text: string) => {
+    setErrorBanner(null);
+    try {
+      await sendClipboardTextIpc(text, device.deviceId || undefined);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
   };
 
-  const handleSyncNewClipboardText = async (
-    text: string,
-    source: "local" | "remote"
-  ) => {
-    const sha256 = await computeSha256Hex(text);
-    setClipboard((prev) => {
-      if (sha256 === prev.sha256) {
-        return {
-          ...prev,
-          suppressedEchoCount: prev.suppressedEchoCount + 1,
-          lastEventNote: "Duplicate SHA-256 hash blocked within 3s debounce window.",
-        };
-      }
-      return {
-        ...prev,
-        source_device_id:
-          source === "local" ? qrPayload.device_id : device.deviceId,
-        sourceDeviceName:
-          source === "local" ? qrPayload.device_name : device.deviceName,
-        sha256,
-        text,
-        updatedAtLabel: "Just now",
-        lastEventNote:
-          source === "local"
-            ? "Broadcasted to peer with SHA-256 loop tag."
-            : "Applied remote clipboard & armed 3s echo suppression.",
-      };
-    });
+  const handleBrowseFiles = async () => {
+    const paths = await pickFilesNative();
+    if (paths.length > 0) {
+      await handleQueueFiles(paths);
+    }
   };
 
-  const handleTestEchoLoop = () => {
-    setClipboard((prev) => ({
-      ...prev,
-      suppressedEchoCount: prev.suppressedEchoCount + 1,
-      lastEventNote: `Echo suppressed for sha256:${prev.sha256.slice(0, 12)}...`,
-    }));
-  };
-
-  const handleFilesDropped = async (files: File[]) => {
-    const newItems: FileTransferItem[] = await Promise.all(
-      files.map(async (file, index) => {
-        const digest = await computeSha256Hex(`${file.name}:${file.size}:${Date.now()}`);
-        const totalSize = Math.max(FILE_CHUNK_BYTES, file.size);
-        return {
-          transfer_id: `tx-${Date.now()}-${index}`,
-          file_name: file.name,
-          total_size: totalSize,
-          bytes_transferred: 0,
-          chunk_size: FILE_CHUNK_BYTES,
-          sha256: digest,
-          status: "transferring",
-          direction: "send",
-        };
-      })
-    );
-    setTransfers((prev) => [...newItems, ...prev]);
-  };
-
-  const handleTogglePauseTransfer = (transferId: string) => {
-    setTransfers((prev) =>
-      prev.map((tx) => {
-        if (tx.transfer_id !== transferId || tx.status === "completed") return tx;
-        return {
-          ...tx,
-          status: tx.status === "paused" ? "transferring" : "paused",
-        };
-      })
-    );
+  const handleCancelTransfer = async (transferId: string) => {
+    try {
+      await cancelFileTransferIpc(transferId);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
   };
 
   const handleClearCompletedTransfers = () => {
-    setTransfers((prev) => prev.filter((tx) => tx.status !== "completed"));
+    setTransfers((prev) =>
+      prev.filter(
+        (tx) =>
+          tx.status !== "completed" &&
+          tx.status !== "failed" &&
+          tx.status !== "cancelled"
+      )
+    );
   };
 
-  const handleRegeneratePin = () => {
-    setQrPayload((prev) => ({
-      ...prev,
-      one_time_pin: generateOneTimePin(),
-    }));
+  const handleTogglePauseSync = async () => {
+    try {
+      const next = await setSyncPausedIpc(!device.paused);
+      setDevice((prev) => ({ ...prev, paused: next }));
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
+  const handleDisconnect = async () => {
+    try {
+      await disconnectPeerIpc(device.deviceId || undefined);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
   };
 
   return (
@@ -213,43 +358,55 @@ export function App() {
         isMaximized={isMaximized}
         reducedTransparency={reducedTransparency}
         onToggleReducedTransparency={() => setReducedTransparency((v) => !v)}
-        onOpenQrModal={() => setQrModalOpen(true)}
+        onOpenQrModal={() => void handleOpenQrModal()}
         onMinimize={() => void minimizeAppWindow()}
         onToggleMaximize={() => void handleToggleMaximize()}
         onClose={() => void closeAppWindow()}
       />
 
       <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3.5 p-4">
+        {errorBanner && (
+          <div className="flex items-center justify-between rounded-xl border border-accent-rose/40 bg-accent-rose/15 px-3 py-2 text-xs text-accent-rose">
+            <span>{errorBanner}</span>
+            <button
+              type="button"
+              onClick={() => setErrorBanner(null)}
+              className="ml-3 underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <DeviceHud
           device={device}
-          onToggleConnection={() =>
-            setDevice((prev) => ({ ...prev, connected: !prev.connected }))
-          }
-          onToggleCharging={() =>
-            setDevice((prev) => ({ ...prev, isCharging: !prev.isCharging }))
-          }
-          onOpenQrModal={() => setQrModalOpen(true)}
+          onTogglePauseSync={() => void handleTogglePauseSync()}
+          onDisconnect={() => void handleDisconnect()}
+          onOpenQrModal={() => void handleOpenQrModal()}
         />
 
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]">
           <NotificationsPanel
             notifications={notifications}
-            onSendReply={handleSendReply}
+            onSendReply={(id, text) => void handleSendReply(id, text)}
             onDismiss={handleDismissNotification}
-            onSimulateIncoming={handleSimulateIncomingNotification}
           />
 
           <div className="flex min-h-0 flex-col gap-3.5">
             <ClipboardPanel
               clipboard={clipboard}
-              onSyncNewText={(text, source) => void handleSyncNewClipboardText(text, source)}
-              onTestEchoLoop={handleTestEchoLoop}
+              connected={device.connected}
+              paused={device.paused}
+              onSendText={(text) => void handleSendClipboardText(text)}
             />
 
             <FileDropZone
               transfers={transfers}
-              onFilesDropped={(files) => void handleFilesDropped(files)}
-              onTogglePause={handleTogglePauseTransfer}
+              peerName={device.deviceName}
+              connected={device.connected}
+              isDragging={isDraggingFiles}
+              onBrowseFiles={() => void handleBrowseFiles()}
+              onCancelTransfer={(id) => void handleCancelTransfer(id)}
               onClearCompleted={handleClearCompletedTransfers}
             />
           </div>
@@ -258,9 +415,12 @@ export function App() {
 
       <QrPairingModal
         open={qrModalOpen}
-        payload={qrPayload}
-        onClose={() => setQrModalOpen(false)}
-        onRegeneratePin={handleRegeneratePin}
+        payload={qrResponse?.payload ?? null}
+        expiresAtMs={qrResponse?.expires_at_ms ?? null}
+        loading={qrLoading}
+        error={qrError}
+        onClose={handleCloseQrModal}
+        onRegeneratePin={() => void handleOpenQrModal()}
       />
     </div>
   );
