@@ -8,5 +8,10 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+async-trait = "0.1.92"
 sync-core = { path = "../sync-core" }
+sync-proto = { path = "../sync-proto" }
+thiserror = "2.0.21"
+tokio.workspace = true
+tracing = { version = "0.1.45", default-features = false }
 uniffi.workspace = true
