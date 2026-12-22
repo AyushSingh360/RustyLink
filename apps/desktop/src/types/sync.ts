@@ -8,8 +8,33 @@ export interface TofuQrPayload {
   one_time_pin: string;
 }
 
+export interface PairingQrResponse {
+  payload: TofuQrPayload;
+  ttl_secs: number;
+  expires_at_ms: number;
+}
+
+export interface PeerConnectionEvent {
+  connected: boolean;
+  peer_device_id: string;
+  peer_device_name: string;
+  peer_fingerprint: string;
+}
+
+export interface DaemonSnapshot {
+  local_device_id: string;
+  local_device_name: string;
+  local_fingerprint: string;
+  local_addr: string;
+  mdns_service: string;
+  paused: boolean;
+  connected_peer: PeerConnectionEvent | null;
+  debounce_seconds: number;
+}
+
 export interface DeviceHudState {
   connected: boolean;
+  paused: boolean;
   deviceId: string;
   deviceName: string;
   batteryPercent: number;
@@ -19,7 +44,6 @@ export interface DeviceHudState {
   peerAddress: string;
   certFingerprint: string;
   tofuVerified: boolean;
-  rttMs: number;
 }
 
 export interface SyncNotification {
@@ -47,7 +71,13 @@ export interface ClipboardState {
   lastEventNote: string;
 }
 
-export type TransferStatus = "transferring" | "paused" | "verifying" | "completed";
+export type TransferStatus =
+  | "transferring"
+  | "paused"
+  | "verifying"
+  | "completed"
+  | "failed"
+  | "cancelled";
 
 export interface FileTransferItem {
   transfer_id: string;
@@ -58,4 +88,5 @@ export interface FileTransferItem {
   sha256: string;
   status: TransferStatus;
   direction: "send" | "receive";
+  error_message?: string;
 }
