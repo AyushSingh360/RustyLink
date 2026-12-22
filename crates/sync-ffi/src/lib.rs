@@ -577,7 +577,8 @@ impl SyncDaemon {
         Ok(state.node.identity().fingerprint.clone())
     }
 
-    /// Generates a TOFU QR pairing JSON payload and registers `one_time_pin`.
+    /// Generates a TOFU QR pairing JSON payload. Call [`SyncDaemon::open_pairing_window`]
+    /// explicitly before expecting an incoming TOFU connection.
     pub fn generate_tofu_qr(
         &self,
         lan_ip: String,
@@ -588,6 +589,27 @@ impl SyncDaemon {
         let state = self.active_state()?;
         let qr = state.node.generate_tofu_qr(lan_ip, one_time_pin)?;
         Ok(qr.to_qr_json()?)
+    }
+
+    /// Opens a time-boxed TOFU pairing window for `ttl_secs` seconds accepting `one_time_pin`.
+    pub fn open_pairing_window(
+        &self,
+        ttl_secs: u64,
+        one_time_pin: String,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("one_time_pin", &one_time_pin)?;
+        let state = self.active_state()?;
+        state
+            .node
+            .open_pairing_window(Duration::from_secs(ttl_secs), one_time_pin)?;
+        Ok(())
+    }
+
+    /// Closes any active TOFU pairing window.
+    pub fn close_pairing_window(&self) -> Result<(), FfiSyncError> {
+        let state = self.active_state()?;
+        state.node.close_pairing_window();
+        Ok(())
     }
 
     /// Parses a TOFU QR JSON payload, pairs over mutual TLS, and registers the peer session.
@@ -1144,6 +1166,8 @@ mod tests {
         let qr_json = pc
             .generate_tofu_qr("127.0.0.1".to_string(), "654321".to_string())
             .expect("generate_tofu_qr");
+        pc.open_pairing_window(120, "654321".to_string())
+            .expect("open_pairing_window");
         let paired_pc = phone.pair_with_qr(qr_json).expect("pair_with_qr");
         assert_eq!(paired_pc.device_id, "pc-host");
         assert_eq!(paired_pc.device_name, "Workstation");
