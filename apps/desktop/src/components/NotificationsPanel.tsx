@@ -6,14 +6,12 @@ interface NotificationsPanelProps {
   notifications: SyncNotification[];
   onSendReply: (notificationId: string, replyText: string) => void;
   onDismiss: (notificationId: string) => void;
-  onSimulateIncoming: () => void;
 }
 
 export function NotificationsPanel({
   notifications,
   onSendReply,
   onDismiss,
-  onSimulateIncoming,
 }: NotificationsPanelProps) {
   const [replyOpenId, setReplyOpenId] = useState<string | null>(null);
   const [draftById, setDraftById] = useState<Record<string, string>>({});
@@ -40,14 +38,6 @@ export function NotificationsPanel({
             {notifications.length}
           </span>
         </div>
-
-        <button
-          type="button"
-          onClick={onSimulateIncoming}
-          className="glass-pill rounded-lg px-2.5 py-1 text-[11px] font-medium text-ink-secondary hover:text-ink-primary"
-        >
-          + Mock Alert
-        </button>
       </div>
 
       {/* Scroll list intentionally uses .glass-item without nested backdrop-filter */}
