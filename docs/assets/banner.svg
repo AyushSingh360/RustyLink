@@ -1,0 +1,261 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="560" viewBox="0 0 1600 560" role="img" aria-labelledby="title desc">
+  <title id="title">RustyLink</title>
+  <desc id="desc">RustyLink — glassmorphic Phone-PC sync powered by a shared Rust QUIC core.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#060b16"/>
+      <stop offset="0.5" stop-color="#0b1324"/>
+      <stop offset="1" stop-color="#0a1020"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.5" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="accentSoft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="1" stop-color="#c4b5fd"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.04"/>
+    </linearGradient>
+    <linearGradient id="glassDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f172a" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#0b1220" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#60a5fa" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <radialGradient id="orbCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3b82f6" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse">
+      <path d="M42 0H0v42" fill="none" stroke="#94a3b8" stroke-opacity="0.06" stroke-width="1"/>
+    </pattern>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#94a3b8" fill-opacity="0.16"/>
+    </pattern>
+    <filter id="blurXL" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="85"/>
+    </filter>
+    <filter id="blurMD" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="14" stdDeviation="22" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="560" rx="34" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1600" height="560" rx="34" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1600" height="560" rx="34" fill="url(#dots)" opacity="0.5"/>
+  <circle cx="250" cy="70" r="330" fill="url(#orbCyan)"/>
+  <circle cx="1450" cy="470" r="360" fill="url(#orbViolet)"/>
+  <circle cx="880" cy="20" r="230" fill="url(#orbBlue)"/>
+
+  <rect x="16" y="16" width="1568" height="528" rx="28" fill="url(#glass)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="16" y="16" width="1568" height="528" rx="28" fill="none" stroke="url(#accent)" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Brand mark -->
+  <g transform="translate(96 112)" filter="url(#shadow)">
+    <rect x="0" y="0" width="176" height="176" rx="46" fill="url(#glass)" stroke="url(#accent)" stroke-width="3"/>
+    <rect x="14" y="14" width="148" height="148" rx="36" fill="none" stroke="#ffffff" stroke-opacity="0.08"/>
+    <!-- Monitor -->
+    <rect x="32" y="44" width="82" height="56" rx="10" fill="none" stroke="url(#accent)" stroke-width="5"/>
+    <path d="M73 100v16M55 116h36" fill="none" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+    <rect x="42" y="54" width="34" height="6" rx="3" fill="#67e8f9" opacity="0.85"/>
+    <rect x="42" y="66" width="50" height="5" rx="2.5" fill="#67e8f9" opacity="0.4"/>
+    <rect x="42" y="77" width="24" height="5" rx="2.5" fill="#67e8f9" opacity="0.4"/>
+    <!-- Phone -->
+    <rect x="106" y="76" width="42" height="72" rx="11" fill="#081020" stroke="url(#accent)" stroke-width="5"/>
+    <rect x="114" y="88" width="26" height="32" rx="5" fill="#22d3ee" fill-opacity="0.18" stroke="#22d3ee" stroke-opacity="0.5" stroke-width="2"/>
+    <circle cx="127" cy="134" r="3.5" fill="#22d3ee"/>
+    <!-- Link -->
+    <path d="M74 56c22-12 48-6 60 12" fill="none" stroke="#67e8f9" stroke-width="4" stroke-linecap="round" stroke-dasharray="2 10"/>
+    <circle cx="76" cy="55" r="5.5" fill="#67e8f9" filter="url(#softGlow)"/>
+    <circle cx="134" cy="68" r="5.5" fill="#a78bfa" filter="url(#softGlow)"/>
+  </g>
+
+  <!-- Wordmark + tagline -->
+  <text x="314" y="178" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="86" font-weight="800" fill="#f8fafc" letter-spacing="-2.5">RustyLink</text>
+  <text x="318" y="222" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="24" font-weight="500" fill="#cbd5e1">Glassmorphic Phone–PC sync on one shared Rust QUIC core</text>
+  <text x="318" y="258" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="17" font-weight="400" fill="#94a3b8">Ed25519 TOFU mTLS · two-way media · file transfer · WebCodecs H.264 screen mirror</text>
+
+  <!-- Capability chips -->
+  <g font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="14" font-weight="600">
+    <g>
+      <rect x="318" y="298" width="152" height="38" rx="19" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.45"/>
+      <circle cx="341" cy="317" r="4.5" fill="#22d3ee"/>
+      <text x="354" y="322" fill="#a5f3fc">Rust · QUIC</text>
+    </g>
+    <g>
+      <rect x="486" y="298" width="160" height="38" rx="19" fill="#60a5fa" fill-opacity="0.12" stroke="#60a5fa" stroke-opacity="0.45"/>
+      <circle cx="509" cy="317" r="4.5" fill="#60a5fa"/>
+      <text x="522" y="322" fill="#bfdbfe">Tauri v2 · React</text>
+    </g>
+    <g>
+      <rect x="662" y="298" width="196" height="38" rx="19" fill="#a78bfa" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.45"/>
+      <circle cx="685" cy="317" r="4.5" fill="#a78bfa"/>
+      <text x="698" y="322" fill="#ddd6fe">Kotlin · Jetpack Compose</text>
+    </g>
+    <g>
+      <rect x="318" y="350" width="168" height="38" rx="19" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.45"/>
+      <circle cx="341" cy="369" r="4.5" fill="#34d399"/>
+      <text x="354" y="374" fill="#a7f3d0">Ed25519 TOFU</text>
+    </g>
+    <g>
+      <rect x="502" y="350" width="190" height="38" rx="19" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24" stroke-opacity="0.45"/>
+      <circle cx="525" cy="369" r="4.5" fill="#fbbf24"/>
+      <text x="538" y="374" fill="#fde68a">Protocol v1 · v0.1.0</text>
+    </g>
+  </g>
+
+  <!-- Stat strip -->
+  <g transform="translate(96 442)">
+    <rect x="0" y="0" width="596" height="68" rx="20" fill="url(#glassDark)" stroke="#ffffff" stroke-opacity="0.1"/>
+    <g font-family="'Segoe UI', 'Inter', system-ui, sans-serif">
+      <text x="30" y="32" font-size="21" font-weight="700" fill="#f1f5f9">16 MiB</text>
+      <text x="30" y="52" font-size="12.5" fill="#94a3b8">max QUIC frame</text>
+      <line x1="160" y1="14" x2="160" y2="54" stroke="#ffffff" stroke-opacity="0.1"/>
+      <text x="182" y="32" font-size="21" font-weight="700" fill="#f1f5f9">64 KiB</text>
+      <text x="182" y="52" font-size="12.5" fill="#94a3b8">file chunks</text>
+      <line x1="298" y1="14" x2="298" y2="54" stroke="#ffffff" stroke-opacity="0.1"/>
+      <text x="320" y="32" font-size="21" font-weight="700" fill="#f1f5f9">2 MiB</text>
+      <text x="320" y="52" font-size="12.5" fill="#94a3b8">max video frame</text>
+      <line x1="448" y1="14" x2="448" y2="54" stroke="#ffffff" stroke-opacity="0.1"/>
+      <text x="470" y="32" font-size="21" font-weight="700" fill="#f1f5f9">3 s</text>
+      <text x="470" y="52" font-size="12.5" fill="#94a3b8">clipboard debounce</text>
+    </g>
+  </g>
+
+  <!-- Right: PC monitor mockup -->
+  <g transform="translate(1044 84)" filter="url(#shadow)">
+    <rect x="0" y="0" width="456" height="304" rx="22" fill="#0a1324" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
+    <rect x="10" y="10" width="436" height="272" rx="15" fill="url(#screen)"/>
+    <rect x="10" y="10" width="436" height="272" rx="15" fill="url(#glass)"/>
+
+    <!-- Window chrome -->
+    <circle cx="34" cy="32" r="5" fill="#fb7185" opacity="0.9"/>
+    <circle cx="52" cy="32" r="5" fill="#fbbf24" opacity="0.9"/>
+    <circle cx="70" cy="32" r="5" fill="#34d399" opacity="0.9"/>
+    <text x="92" y="37" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="600" fill="#cbd5e1">RustyLink · Desktop</text>
+    <rect x="330" y="21" width="98" height="23" rx="11.5" fill="#22d3ee" fill-opacity="0.14" stroke="#22d3ee" stroke-opacity="0.45"/>
+    <circle cx="345" cy="32.5" r="3.5" fill="#34d399"/>
+    <text x="355" y="37" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="11.5" font-weight="600" fill="#a5f3fc">PIXEL 9 · SYNCED</text>
+
+    <!-- Bento cards -->
+    <g>
+      <!-- Mirror preview -->
+      <rect x="28" y="58" width="196" height="112" rx="13" fill="#0b1425" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.12"/>
+      <rect x="40" y="70" width="112" height="74" rx="8" fill="url(#screen)" stroke="#22d3ee" stroke-opacity="0.55" stroke-width="1.5"/>
+      <path d="M52 124l22-24 16 14 18-26 20 24 12-10" fill="none" stroke="#a5f3fc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="72" cy="112" r="5" fill="#fbbf24"/>
+      <rect x="160" y="72" width="52" height="7" rx="3.5" fill="#e2e8f0" opacity="0.75"/>
+      <rect x="160" y="86" width="38" height="6" rx="3" fill="#e2e8f0" opacity="0.35"/>
+      <rect x="160" y="100" width="46" height="6" rx="3" fill="#e2e8f0" opacity="0.25"/>
+      <rect x="160" y="118" width="52" height="20" rx="6" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-opacity="0.45"/>
+      <text x="186" y="132" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10" font-weight="700" fill="#a5f3fc">H.264 LIVE</text>
+
+      <!-- Transfer -->
+      <rect x="238" y="58" width="190" height="112" rx="13" fill="#0b1425" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.12"/>
+      <text x="252" y="80" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#cbd5e1">FILE TRANSFER</text>
+      <text x="252" y="99" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="600" fill="#f1f5f9">design-system.fig</text>
+      <rect x="252" y="112" width="162" height="7" rx="3.5" fill="#ffffff" fill-opacity="0.12"/>
+      <rect x="252" y="112" width="118" height="7" rx="3.5" fill="url(#accent)"/>
+      <text x="252" y="138" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#94a3b8">73% · SHA-256 verified</text>
+      <text x="414" y="138" text-anchor="end" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="700" fill="#a5f3fc">v</text>
+
+      <!-- Media -->
+      <rect x="28" y="184" width="248" height="82" rx="13" fill="#0b1425" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.12"/>
+      <circle cx="58" cy="225" r="19" fill="url(#screen)" stroke="#a78bfa" stroke-opacity="0.6"/>
+      <path d="M51 216l14 9-14 9z" fill="#ddd6fe"/>
+      <text x="90" y="214" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#f1f5f9">Midnight City</text>
+      <text x="90" y="233" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#94a3b8">Phone media · M83</text>
+      <path d="M90 248h0M94 243v10M100 239v18M106 245v6M112 241v14M118 246v4M124 243v10M130 247v2" stroke="url(#wave)" stroke-width="2.4" stroke-linecap="round"/>
+
+      <!-- Clipboard -->
+      <rect x="290" y="184" width="138" height="82" rx="13" fill="#0b1425" fill-opacity="0.72" stroke="#ffffff" stroke-opacity="0.12"/>
+      <rect x="304" y="198" width="12" height="15" rx="2.5" fill="none" stroke="#34d399" stroke-width="2"/>
+      <path d="M306 198h8" stroke="#34d399" stroke-width="2" stroke-linecap="round"/>
+      <text x="324" y="207" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#a7f3d0">CLIPBOARD</text>
+      <rect x="304" y="224" width="92" height="6" rx="3" fill="#e2e8f0" opacity="0.55"/>
+      <rect x="304" y="236" width="64" height="6" rx="3" fill="#e2e8f0" opacity="0.3"/>
+      <rect x="304" y="248" width="80" height="6" rx="3" fill="#e2e8f0" opacity="0.22"/>
+    </g>
+  </g>
+  <!-- monitor stand -->
+  <path d="M1240 388h64l8 32h-80z" fill="#0a1324" stroke="#ffffff" stroke-opacity="0.14"/>
+  <rect x="1202" y="418" width="140" height="9" rx="4.5" fill="#0a1324" stroke="#ffffff" stroke-opacity="0.14"/>
+
+  <!-- Phone mockup -->
+  <g transform="translate(1392 236)" filter="url(#shadow)">
+    <rect x="0" y="0" width="152" height="272" rx="30" fill="#081020" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2.5"/>
+    <rect x="8" y="8" width="136" height="256" rx="23" fill="url(#screen)"/>
+    <rect x="8" y="8" width="136" height="256" rx="23" fill="url(#glass)"/>
+    <rect x="54" y="16" width="44" height="8" rx="4" fill="#081020"/>
+    <text x="76" y="48" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#e2e8f0">RustyLink</text>
+    <circle cx="76" cy="70" r="14" fill="#22d3ee" fill-opacity="0.15" stroke="#22d3ee" stroke-opacity="0.55"/>
+    <path d="M70 70l4 4 8-9" fill="none" stroke="#67e8f9" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="76" y="99" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.5" fill="#a5f3fc">PAIRED TO WORKSTATION-PC</text>
+
+    <rect x="20" y="112" width="112" height="42" rx="10" fill="#0b1425" fill-opacity="0.7" stroke="#ffffff" stroke-opacity="0.12"/>
+    <circle cx="36" cy="133" r="7" fill="#34d399" fill-opacity="0.2" stroke="#34d399" stroke-opacity="0.7"/>
+    <text x="50" y="130" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#e2e8f0">Clipboard synced</text>
+    <text x="50" y="144" font-family="'Segoe UI', system-ui, sans-serif" font-size="8.5" fill="#94a3b8">SHA-256 loop guard</text>
+
+    <rect x="20" y="162" width="112" height="42" rx="10" fill="#0b1425" fill-opacity="0.7" stroke="#ffffff" stroke-opacity="0.12"/>
+    <circle cx="36" cy="183" r="7" fill="#60a5fa" fill-opacity="0.2" stroke="#60a5fa" stroke-opacity="0.7"/>
+    <text x="50" y="180" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#e2e8f0">Media mirror</text>
+    <text x="50" y="194" font-family="'Segoe UI', system-ui, sans-serif" font-size="8.5" fill="#94a3b8">SMTC ↔ MediaSession</text>
+
+    <rect x="20" y="212" width="112" height="36" rx="10" fill="#a78bfa" fill-opacity="0.14" stroke="#a78bfa" stroke-opacity="0.45"/>
+    <text x="76" y="234" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#ddd6fe">QUIC · mTLS · v1</text>
+    <rect x="52" y="254" width="48" height="4" rx="2" fill="#e2e8f0" opacity="0.5"/>
+  </g>
+
+  <!-- Connection beam -->
+  <path d="M1000 250C1130 170 1280 150 1392 300" fill="none" stroke="url(#beam)" stroke-width="3" stroke-dasharray="3 9" filter="url(#glow)"/>
+  <circle cx="1052" cy="224" r="5" fill="#67e8f9" filter="url(#glow)"/>
+  <circle cx="1300" cy="186" r="5" fill="#a78bfa" filter="url(#glow)"/>
+  <g transform="translate(1064 160)">
+    <rect x="0" y="0" width="170" height="34" rx="17" fill="#0b1425" fill-opacity="0.85" stroke="#60a5fa" stroke-opacity="0.5"/>
+    <circle cx="20" cy="17" r="4.5" fill="#34d399"/>
+    <text x="34" y="21.5" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="600" fill="#dbeafe">LAN · QUIC encrypted</text>
+  </g>
+
+  <!-- Corner sparkles -->
+  <g fill="#67e8f9" opacity="0.7">
+    <path d="M944 92l3 8 8 3-8 3-3 8-3-8-8-3 8-3z"/>
+    <path d="M1520 128l2.5 6.5 6.5 2.5-6.5 2.5-2.5 6.5-2.5-6.5-6.5-2.5 6.5-2.5z" fill="#c4b5fd"/>
+    <circle cx="900" cy="430" r="3" fill="#94a3b8"/>
+    <circle cx="1540" cy="360" r="4" fill="#a78bfa" opacity="0.6"/>
+  </g>
+</svg>

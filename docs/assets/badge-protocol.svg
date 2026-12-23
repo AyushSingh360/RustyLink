@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="36" viewBox="0 0 240 36" role="img" aria-label="Protocol v1 QUIC">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1430"/><stop offset="1" stop-color="#2e1065"/>
+    </linearGradient>
+  </defs>
+  <rect width="240" height="36" rx="8" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="239" height="35" rx="7.5" fill="none" stroke="#a78bfa" stroke-opacity="0.45"/>
+  <path d="M15 13h8M19 9v8M25 21h-8M21 17v8" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="38" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="700" fill="#c4b5fd">Protocol v1</text>
+  <text x="122" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="500" fill="#ede9fe">QUIC · mTLS</text>
+</svg>

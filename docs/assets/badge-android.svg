@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="222" height="36" viewBox="0 0 222 36" role="img" aria-label="Android Jetpack Compose">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1f16"/><stop offset="1" stop-color="#123524"/>
+    </linearGradient>
+  </defs>
+  <rect width="222" height="36" rx="8" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="221" height="35" rx="7.5" fill="none" stroke="#34d399" stroke-opacity="0.45"/>
+  <rect x="15" y="10" width="12" height="18" rx="3" fill="none" stroke="#34d399" stroke-width="2.2"/>
+  <path d="M18 10V7.5M24 10V7.5" stroke="#34d399" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="21" cy="24" r="1.6" fill="#34d399"/>
+  <text x="36" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="700" fill="#6ee7b7">Android</text>
+  <text x="98" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="500" fill="#d1fae5">Compose · UniFFI</text>
+</svg>

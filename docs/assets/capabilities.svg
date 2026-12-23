@@ -1,0 +1,300 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="780" viewBox="0 0 1600 780" role="img" aria-labelledby="title desc">
+  <title id="title">RustyLink Capabilities</title>
+  <desc id="desc">Bento grid of RustyLink features: clipboard sync, file transfer, notification mirroring, media control, quick actions, screen mirroring, remote input, and TOFU pairing.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#060b16"/><stop offset="0.55" stop-color="#0a1222"/><stop offset="1" stop-color="#0b1020"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.085"/>
+      <stop offset="1" stop-color="#0b1322" stop-opacity="0.72"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111c31" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#0b1220" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset="0.5" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/><stop offset="0.5" stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="progress" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#a78bfa" stop-opacity="0.15"/>
+    </linearGradient>
+    <radialGradient id="orbCyan" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.22"/><stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orbViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.22"/><stop offset="1" stop-color="#a78bfa" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0v40" fill="none" stroke="#94a3b8" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="780" rx="32" fill="url(#bg)"/>
+  <rect width="1600" height="780" rx="32" fill="url(#grid)"/>
+  <circle cx="140" cy="60" r="280" fill="url(#orbCyan)"/>
+  <circle cx="1470" cy="720" r="320" fill="url(#orbViolet)"/>
+
+  <!-- Header -->
+  <rect x="64" y="40" width="176" height="30" rx="15" fill="#34d399" fill-opacity="0.1" stroke="#34d399" stroke-opacity="0.4"/>
+  <text x="152" y="60" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" font-weight="700" letter-spacing="1.6" fill="#6ee7b7">CAPABILITY MATRIX</text>
+  <text x="64" y="112" font-family="'Segoe UI', system-ui, sans-serif" font-size="36" font-weight="800" fill="#f8fafc" letter-spacing="-0.8">Everything syncs. Nothing leaves your network.</text>
+  <text x="64" y="140" font-family="'Segoe UI', system-ui, sans-serif" font-size="15.5" fill="#94a3b8">Eight built-in flows over one encrypted QUIC session — fully local, contract-first, extensible via sync-core plugins.</text>
+
+  <!-- ============ CARD 1: Clipboard ============ -->
+  <g filter="url(#shadow)">
+    <rect x="64" y="170" width="356" height="248" rx="22" fill="url(#glass)" stroke="#22d3ee" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="84" y="190" width="44" height="44" rx="12" fill="#22d3ee" fill-opacity="0.12" stroke="#22d3ee" stroke-opacity="0.45"/>
+  <rect x="97" y="201" width="18" height="22" rx="3" fill="none" stroke="#67e8f9" stroke-width="2.2"/>
+  <rect x="93" y="205" width="18" height="22" rx="3" fill="#0b1425" stroke="#67e8f9" stroke-width="2.2"/>
+  <text x="140" y="210" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Clipboard sync</text>
+  <text x="140" y="229" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#67e8f9">Phone ↔ PC · echo-proof</text>
+  <!-- visual -->
+  <rect x="84" y="252" width="120" height="58" rx="10" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="96" y="264" width="62" height="7" rx="3.5" fill="#e2e8f0" opacity="0.7"/>
+  <rect x="96" y="278" width="90" height="6" rx="3" fill="#e2e8f0" opacity="0.32"/>
+  <rect x="96" y="290" width="48" height="6" rx="3" fill="#e2e8f0" opacity="0.32"/>
+  <rect x="280" y="262" width="120" height="58" rx="10" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="292" y="274" width="72" height="7" rx="3.5" fill="#67e8f9" opacity="0.8"/>
+  <rect x="292" y="288" width="94" height="6" rx="3" fill="#67e8f9" opacity="0.32"/>
+  <rect x="292" y="300" width="58" height="6" rx="3" fill="#67e8f9" opacity="0.32"/>
+  <path d="M216 270h56" stroke="#22d3ee" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M266 264l8 6-8 6" fill="none" stroke="#22d3ee" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M272 300h-56" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M222 294l-8 6 8 6" fill="none" stroke="#a78bfa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="244" cy="285" r="10" fill="#34d399" fill-opacity="0.15" stroke="#34d399" stroke-opacity="0.6"/>
+  <path d="M239 285l4 4 6-7" fill="none" stroke="#34d399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="336" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">Both sides watch their OS clipboard and reject echoes</text>
+  <text x="84" y="352" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">using source device ID + SHA-256 hash matching.</text>
+  <rect x="84" y="372" width="96" height="26" rx="13" fill="#22d3ee" fill-opacity="0.1" stroke="#22d3ee" stroke-opacity="0.35"/>
+  <text x="132" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a5f3fc">3 s debounce</text>
+  <rect x="188" y="372" width="112" height="26" rx="13" fill="#a78bfa" fill-opacity="0.1" stroke="#a78bfa" stroke-opacity="0.35"/>
+  <text x="244" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#ddd6fe">SHA-256 guard</text>
+
+  <!-- ============ CARD 2: File transfer ============ -->
+  <g filter="url(#shadow)">
+    <rect x="436" y="170" width="356" height="248" rx="22" fill="url(#glass)" stroke="#34d399" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="456" y="190" width="44" height="44" rx="12" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.45"/>
+  <path d="M470 203h12l4 4h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-26a2 2 0 0 1-2-2v-18a2 2 0 0 1 2-2z" fill="none" stroke="#6ee7b7" stroke-width="2.2" stroke-linejoin="round"/>
+  <text x="512" y="210" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">File transfer</text>
+  <text x="512" y="229" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#6ee7b7">Stream 0x02 · resumable</text>
+  <!-- visual -->
+  <rect x="456" y="252" width="316" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="470" y="264" width="34" height="42" rx="8" fill="#34d399" fill-opacity="0.12" stroke="#34d399" stroke-opacity="0.45"/>
+  <path d="M479 276h16M479 284h16M479 292h10" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round"/>
+  <text x="516" y="280" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="600" fill="#e2e8f0">design-system.fig</text>
+  <text x="516" y="296" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#94a3b8">24.7 MB · 64 KiB chunks · resume offset</text>
+  <rect x="516" y="303" width="238" height="6" rx="3" fill="#ffffff" fill-opacity="0.12"/>
+  <rect x="516" y="303" width="174" height="6" rx="3" fill="url(#progress)"/>
+  <text x="760" y="300" text-anchor="end" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.8" fill="#6ee7b7">73%</text>
+  <text x="456" y="336" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">One dedicated QUIC stream per file avoids head-of-line</text>
+  <text x="456" y="352" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">blocking. Receiver verifies the full SHA-256 on completion.</text>
+  <rect x="456" y="372" width="104" height="26" rx="13" fill="#34d399" fill-opacity="0.1" stroke="#34d399" stroke-opacity="0.35"/>
+  <text x="508" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a7f3d0">SHA-256 verify</text>
+  <rect x="568" y="372" width="110" height="26" rx="13" fill="#22d3ee" fill-opacity="0.1" stroke="#22d3ee" stroke-opacity="0.35"/>
+  <text x="623" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a5f3fc">Resume · 100 MB cap</text>
+
+  <!-- ============ CARD 3: Notifications ============ -->
+  <g filter="url(#shadow)">
+    <rect x="808" y="170" width="356" height="248" rx="22" fill="url(#glass)" stroke="#60a5fa" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="828" y="190" width="44" height="44" rx="12" fill="#60a5fa" fill-opacity="0.12" stroke="#60a5fa" stroke-opacity="0.45"/>
+  <path d="M850 198a10 10 0 0 0-10 10v6l-3 4h26l-3-4v-6a10 10 0 0 0-10-10z" fill="none" stroke="#93c5fd" stroke-width="2.1" stroke-linejoin="round"/>
+  <circle cx="850" cy="223" r="2.6" fill="#93c5fd"/>
+  <text x="884" y="210" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Notification mirror</text>
+  <text x="884" y="229" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#93c5fd">Inline RemoteInput replies</text>
+  <!-- visual -->
+  <rect x="828" y="252" width="316" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-width="1" stroke-opacity="0.12"/>
+  <circle cx="856" cy="274" r="12" fill="#60a5fa" fill-opacity="0.16" stroke="#60a5fa" stroke-opacity="0.5"/>
+  <path d="M852 270h8v6a4 4 0 0 1-8 0z" fill="none" stroke="#93c5fd" stroke-width="1.6"/>
+  <rect x="880" y="263" width="86" height="7" rx="3.5" fill="#e2e8f0" opacity="0.72"/>
+  <rect x="976" y="263" width="38" height="7" rx="3.5" fill="#94a3b8" opacity="0.45"/>
+  <rect x="880" y="278" width="176" height="6" rx="3" fill="#e2e8f0" opacity="0.3"/>
+  <rect x="846" y="294" width="196" height="16" rx="8" fill="#60a5fa" fill-opacity="0.1" stroke="#60a5fa" stroke-opacity="0.3"/>
+  <text x="856" y="306" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.5" fill="#93c5fd">Reply “On my way!”</text>
+  <circle cx="1074" cy="302" r="9" fill="#60a5fa" fill-opacity="0.22" stroke="#60a5fa" stroke-opacity="0.55"/>
+  <path d="M1069 302h9M1075 298l4 4-4 4" fill="none" stroke="#bfdbfe" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="828" y="336" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">NotificationListenerService mirrors phone alerts to</text>
+  <text x="828" y="352" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">desktop toasts; replies go straight back over QUIC.</text>
+  <rect x="828" y="372" width="122" height="26" rx="13" fill="#60a5fa" fill-opacity="0.1" stroke="#60a5fa" stroke-opacity="0.35"/>
+  <text x="889" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#bfdbfe">RemoteInput reply</text>
+  <rect x="958" y="372" width="112" height="26" rx="13" fill="#a78bfa" fill-opacity="0.1" stroke="#a78bfa" stroke-opacity="0.35"/>
+  <text x="1014" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#ddd6fe">No cloud relay</text>
+
+  <!-- ============ CARD 4: Media ============ -->
+  <g filter="url(#shadow)">
+    <rect x="1180" y="170" width="356" height="248" rx="22" fill="url(#glass)" stroke="#a78bfa" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="1200" y="190" width="44" height="44" rx="12" fill="#a78bfa" fill-opacity="0.12" stroke="#a78bfa" stroke-opacity="0.45"/>
+  <path d="M1216 209v13M1227 204v18M1215 209l13-5" stroke="#c4b5fd" stroke-width="2.2" stroke-linecap="round"/>
+  <circle cx="1213" cy="223" r="4" fill="none" stroke="#c4b5fd" stroke-width="2"/>
+  <circle cx="1226" cy="221" r="4" fill="none" stroke="#c4b5fd" stroke-width="2"/>
+  <text x="1256" y="210" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Two-way media</text>
+  <text x="1256" y="229" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#c4b5fd">SMTC · WASAPI ↔ MediaSession</text>
+  <!-- visual -->
+  <rect x="1200" y="252" width="316" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-width="1" stroke-opacity="0.12"/>
+  <rect x="1212" y="263" width="44" height="44" rx="9" fill="url(#screen)" stroke="#a78bfa" stroke-opacity="0.5"/>
+  <circle cx="1234" cy="285" r="10" fill="none" stroke="#ddd6fe" stroke-width="2"/>
+  <path d="M1231 280l9 5-9 5z" fill="#ddd6fe"/>
+  <text x="1268" y="278" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.2" font-weight="600" fill="#e2e8f0">Midnight City</text>
+  <text x="1268" y="293" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.4" fill="#94a3b8">M83 · Playing on phone</text>
+  <path d="M1268 304h2M1274 300v8M1280 297v14M1286 301v6M1292 298v12M1298 302v4M1304 299v10M1310 303v2" stroke="url(#wave)" stroke-width="2" stroke-linecap="round"/>
+  <path d="M1330 300h170" stroke="#ffffff" stroke-opacity="0.14" stroke-width="3" stroke-linecap="round"/>
+  <path d="M1330 300h92" stroke="url(#wave)" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="1422" cy="300" r="4.5" fill="#e2e8f0"/>
+  <circle cx="1484" cy="303" r="3.5" fill="#60a5fa"/>
+  <circle cx="1500" cy="303" r="3.5" fill="#60a5fa"/>
+  <text x="1200" y="336" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">Transport controls, seek, per-app volume and artwork sync</text>
+  <text x="1200" y="352" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">both ways; Auto-Pause on Call mutes sync during calls.</text>
+  <rect x="1200" y="372" width="98" height="26" rx="13" fill="#a78bfa" fill-opacity="0.1" stroke="#a78bfa" stroke-opacity="0.35"/>
+  <text x="1249" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#ddd6fe">Per-app volume</text>
+  <rect x="1306" y="372" width="136" height="26" rx="13" fill="#f472b6" fill-opacity="0.1" stroke="#f472b6" stroke-opacity="0.35"/>
+  <text x="1374" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#fbcfe8">Artwork ≤ 128 KiB</text>
+
+  <!-- ============ CARD 5: Quick actions ============ -->
+  <g filter="url(#shadow)">
+    <rect x="64" y="434" width="356" height="248" rx="22" fill="url(#glass)" stroke="#fbbf24" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="84" y="454" width="44" height="44" rx="12" fill="#fbbf24" fill-opacity="0.12" stroke="#fbbf24" stroke-opacity="0.45"/>
+  <path d="M107 462l-12 16h9l-2 12 12-16h-9z" fill="#fde68a"/>
+  <text x="140" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Quick actions</text>
+  <text x="140" y="493" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#fde68a">Allowlisted host commands</text>
+  <!-- visual: 3 tiles -->
+  <rect x="84" y="516" width="96" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <rect x="115" y="530" width="22" height="18" rx="4" fill="none" stroke="#fde68a" stroke-width="2.1"/>
+  <path d="M121 530v-4a5 5 0 0 1 10 0v4" fill="none" stroke="#fde68a" stroke-width="2.1" stroke-linecap="round"/>
+  <text x="132" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.8" fill="#cbd5e1">lock_pc</text>
+
+  <rect x="194" y="516" width="96" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-width="1" stroke-opacity="0.12"/>
+  <path d="M229 528v14M249 528v14M229 535h20" stroke="#fcd34d" stroke-width="2.2" stroke-linecap="round"/>
+  <text x="242" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.8" fill="#cbd5e1">master_mute</text>
+
+  <rect x="304" y="516" width="96" height="66" rx="12" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.12"/>
+  <circle cx="352" cy="545" r="9" fill="none" stroke="#fde68a" stroke-width="2.2"/>
+  <path d="M352 533v4M352 553v4M340 545h4M360 545h4M343.5 536.5l2.8 2.8M357.7 550.7l2.8 2.8M360.5 536.5l-2.8 2.8M346.3 550.7l-2.8 2.8" stroke="#fde68a" stroke-width="1.8" stroke-linecap="round"/>
+  <text x="352" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.8" fill="#cbd5e1">set_brightness</text>
+  <text x="84" y="600" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">Built-ins: lock, sleep, mute, volume, brightness. Custom scripts</text>
+  <text x="84" y="616" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">are allowlisted locally in %APPDATA%/RustyLink/actions.json.</text>
+  <rect x="84" y="636" width="92" height="26" rx="13" fill="#fbbf24" fill-opacity="0.1" stroke="#fbbf24" stroke-opacity="0.35"/>
+  <text x="130" y="653" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#fde68a">Local scripts</text>
+  <rect x="184" y="636" width="112" height="26" rx="13" fill="#f87171" fill-opacity="0.1" stroke="#f87171" stroke-opacity="0.35"/>
+  <text x="240" y="653" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#fecaca">No remote shell</text>
+
+  <!-- ============ CARD 6: Screen mirror ============ -->
+  <g filter="url(#shadow)">
+    <rect x="436" y="434" width="356" height="248" rx="22" fill="url(#glass)" stroke="#f472b6" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="456" y="454" width="44" height="44" rx="12" fill="#f472b6" fill-opacity="0.12" stroke="#f472b6" stroke-opacity="0.45"/>
+  <rect x="468" y="466" width="22" height="16" rx="3" fill="none" stroke="#f9a8d4" stroke-width="2.1"/>
+  <path d="M479 482v5M473 487h12" stroke="#f9a8d4" stroke-width="2.1" stroke-linecap="round"/>
+  <text x="512" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Screen mirroring</text>
+  <text x="512" y="493" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#f9a8d4">H.264 Annex-B → WebCodecs</text>
+  <!-- visual -->
+  <rect x="456" y="516" width="180" height="86" rx="12" fill="url(#inner)" stroke="#f472b6" stroke-opacity="0.35"/>
+  <rect x="466" y="526" width="160" height="58" rx="7" fill="url(#screen)" stroke="#22d3ee" stroke-opacity="0.4"/>
+  <path d="M478 568l22-20 16 12 20-22 20 20 14-12 20 16" fill="none" stroke="#a5f3fc" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="466" y="590" width="160" height="4" rx="2" fill="#ffffff" fill-opacity="0.1"/>
+  <rect x="466" y="590" width="112" height="4" rx="2" fill="url(#wave)"/>
+  <!-- phone capture -->
+  <rect x="668" y="530" width="44" height="72" rx="11" fill="#081020" stroke="#f472b6" stroke-opacity="0.6" stroke-width="2"/>
+  <circle cx="690" cy="542" r="3.5" fill="#f87171"/>
+  <rect x="678" y="554" width="24" height="28" rx="5" fill="#22d3ee" fill-opacity="0.15" stroke="#22d3ee" stroke-opacity="0.45"/>
+  <!-- beam -->
+  <path d="M650 552c14-2 18 2 18 2" stroke="#22d3ee" stroke-width="2" stroke-dasharray="3 5" stroke-linecap="round" filter="url(#glow)"/>
+  <text x="730" y="548" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.8" fill="#f9a8d4">0x03</text>
+  <text x="730" y="563" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">H.264</text>
+  <text x="730" y="577" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">≤ 2 MiB</text>
+  <text x="730" y="591" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">per frame</text>
+  <text x="456" y="626" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">MediaProjection + MediaCodec capture with 20-byte frame</text>
+  <text x="456" y="642" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">headers, keyframe-on-demand, decoded in the desktop modal.</text>
+  <rect x="456" y="654" width="120" height="26" rx="13" fill="#f472b6" fill-opacity="0.1" stroke="#f472b6" stroke-opacity="0.35"/>
+  <text x="516" y="671" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#fbcfe8">Keyframe request</text>
+
+  <!-- ============ CARD 7: Remote input ============ -->
+  <g filter="url(#shadow)">
+    <rect x="808" y="434" width="356" height="248" rx="22" fill="url(#glass)" stroke="#38bdf8" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="828" y="454" width="44" height="44" rx="12" fill="#38bdf8" fill-opacity="0.12" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <path d="M850 462l12 11-6 1 4 8-4 2-4-8-4 5z" fill="#7dd3fc"/>
+  <text x="884" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">Remote input</text>
+  <text x="884" y="493" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#7dd3fc">Mouse &amp; keyboard → phone</text>
+  <!-- visual -->
+  <rect x="828" y="516" width="176" height="86" rx="12" fill="url(#inner)" stroke="#38bdf8" stroke-opacity="0.3"/>
+  <rect x="840" y="530" width="152" height="40" rx="8" fill="#38bdf8" fill-opacity="0.06" stroke="#38bdf8" stroke-opacity="0.25"/>
+  <circle cx="916" cy="550" r="14" fill="none" stroke="#38bdf8" stroke-opacity="0.5"/>
+  <circle cx="916" cy="550" r="6" fill="none" stroke="#7dd3fc" stroke-opacity="0.9"/>
+  <circle cx="916" cy="550" r="2.5" fill="#7dd3fc"/>
+  <path d="M922 560l12 10-5 1 3 7-3 1.5-3-7-4 4z" fill="#e0f2fe"/>
+  <text x="840" y="590" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">touch · scroll · tap · drag</text>
+  <!-- keycaps -->
+  <rect x="1020" y="526" width="34" height="24" rx="6" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="1037" y="542" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#cbd5e1">⌫</text>
+  <rect x="1060" y="526" width="34" height="24" rx="6" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="1077" y="542" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#cbd5e1">⏎</text>
+  <rect x="1100" y="526" width="34" height="24" rx="6" fill="url(#inner)" stroke="#ffffff" stroke-opacity="0.14"/>
+  <text x="1117" y="542" text-anchor="middle" font-family="'JetBrains Mono', Consolas, monospace" font-size="10" fill="#cbd5e1">esc</text>
+  <rect x="1020" y="556" width="114" height="24" rx="6" fill="#38bdf8" fill-opacity="0.08" stroke="#38bdf8" stroke-opacity="0.25"/>
+  <text x="1030" y="572" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.6" fill="#7dd3fc">text input</text>
+  <path d="M1020 590h114" stroke="#38bdf8" stroke-opacity="0.25" stroke-dasharray="3 4"/>
+  <text x="828" y="626" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">Desktop sends MirrorControl / RemoteInputEvent; Android</text>
+  <text x="828" y="642" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">AccessibilityService injects gestures, navigation, and text.</text>
+  <rect x="828" y="654" width="126" height="26" rx="13" fill="#38bdf8" fill-opacity="0.1" stroke="#38bdf8" stroke-opacity="0.35"/>
+  <text x="891" y="671" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#bae6fd">QUIC datagrams</text>
+
+  <!-- ============ CARD 8: Pairing ============ -->
+  <g filter="url(#shadow)">
+    <rect x="1180" y="434" width="356" height="248" rx="22" fill="url(#glass)" stroke="#2dd4bf" stroke-opacity="0.26" stroke-width="1.4"/>
+  </g>
+  <rect x="1200" y="454" width="44" height="44" rx="12" fill="#2dd4bf" fill-opacity="0.12" stroke="#2dd4bf" stroke-opacity="0.45"/>
+  <path d="M1222 462l12 5v9c0 8-5 13-12 16-7-3-12-8-12-16v-9z" fill="none" stroke="#5eead4" stroke-width="2.1" stroke-linejoin="round"/>
+  <path d="M1216 477l4.5 4.5 8-9" fill="none" stroke="#5eead4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="1256" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="16" font-weight="700" fill="#f1f5f9">TOFU pairing</text>
+  <text x="1256" y="493" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#5eead4">Ed25519 · QR · one-time PIN</text>
+  <!-- visual: QR card + arrow + phone/shield -->
+  <rect x="1200" y="516" width="72" height="72" rx="12" fill="url(#inner)" stroke="#2dd4bf" stroke-opacity="0.4"/>
+  <rect x="1212" y="528" width="18" height="18" rx="4" fill="none" stroke="#5eead4" stroke-width="2.2"/>
+  <rect x="1242" y="528" width="18" height="18" rx="4" fill="none" stroke="#5eead4" stroke-width="2.2"/>
+  <rect x="1212" y="558" width="18" height="18" rx="4" fill="none" stroke="#5eead4" stroke-width="2.2"/>
+  <rect x="1219" y="535" width="4" height="4" fill="#5eead4"/>
+  <rect x="1249" y="535" width="4" height="4" fill="#5eead4"/>
+  <rect x="1219" y="565" width="4" height="4" fill="#5eead4"/>
+  <rect x="1240" y="556" width="6" height="6" fill="#2dd4bf" opacity="0.7"/>
+  <rect x="1250" y="566" width="6" height="6" fill="#2dd4bf" opacity="0.7"/>
+  <path d="M1284 552h32" stroke="#2dd4bf" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M1310 546l8 6-8 6" fill="none" stroke="#2dd4bf" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="1332" y="520" width="44" height="68" rx="11" fill="#081020" stroke="#2dd4bf" stroke-opacity="0.5" stroke-width="2"/>
+  <circle cx="1354" cy="560" r="9" fill="#34d399" fill-opacity="0.15" stroke="#34d399" stroke-opacity="0.65"/>
+  <path d="M1349.5 560l3.5 3.5 6-7" fill="none" stroke="#34d399" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="1343" y="576" width="22" height="4" rx="2" fill="#e2e8f0" opacity="0.45"/>
+  <text x="1390" y="546" font-family="'JetBrains Mono', Consolas, monospace" font-size="9.8" fill="#5eead4">SHA-256</text>
+  <text x="1390" y="561" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">cert pin</text>
+  <text x="1390" y="576" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">120 s TTL</text>
+  <text x="1390" y="591" font-family="'Segoe UI', system-ui, sans-serif" font-size="9.6" fill="#94a3b8">≤ 5 tries</text>
+  <text x="1200" y="626" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">Scan once with CameraX; certificate fingerprints are pinned</text>
+  <text x="1200" y="642" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.4" fill="#94a3b8">mutually, then mTLS encrypts every future session.</text>
+  <rect x="1200" y="654" width="126" height="26" rx="13" fill="#2dd4bf" fill-opacity="0.1" stroke="#2dd4bf" stroke-opacity="0.35"/>
+  <text x="1263" y="671" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#99f6e4">Mutual TLS · TOFU</text>
+
+  <!-- Footer strip -->
+  <rect x="64" y="702" width="1472" height="54" rx="16" fill="#0b1425" stroke="#ffffff" stroke-opacity="0.1"/>
+  <circle cx="92" cy="729" r="8" fill="#22d3ee" fill-opacity="0.16" stroke="#22d3ee" stroke-opacity="0.55"/>
+  <path d="M88 729l3 3 5-6" fill="none" stroke="#67e8f9" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="114" y="734" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.2" fill="#cbd5e1">All local traffic rides QUIC + mTLS · LAN discovery via _rustylink._udp.local. · zero cloud dependency</text>
+  <text x="1516" y="734" text-anchor="end" font-family="'JetBrains Mono', Consolas, monospace" font-size="11.2" fill="#67e8f9">docs/PROTOCOL.md</text>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="244" height="36" viewBox="0 0 244 36" role="img" aria-label="License MIT OR Apache-2.0">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1a1626"/><stop offset="1" stop-color="#2a1f3d"/>
+    </linearGradient>
+  </defs>
+  <rect width="244" height="36" rx="8" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="243" height="35" rx="7.5" fill="none" stroke="#c084fc" stroke-opacity="0.45"/>
+  <path d="M14 18l5 5 9-11" fill="none" stroke="#c084fc" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="38" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="700" fill="#d8b4fe">License</text>
+  <text x="98" y="23" font-family="'Segoe UI', 'Inter', system-ui, sans-serif" font-size="13" font-weight="500" fill="#f3e8ff">MIT OR Apache-2.0</text>
+</svg>
