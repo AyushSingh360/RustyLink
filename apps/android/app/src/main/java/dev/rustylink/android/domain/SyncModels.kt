@@ -145,3 +145,38 @@ data class QuickActionResultEvent(
     val ok: Boolean,
     val message: String,
 )
+
+enum class MirrorActionType {
+    UNSPECIFIED,
+    START_MIRROR,
+    STOP_MIRROR,
+    REQUEST_KEYFRAME,
+}
+
+data class MirrorControlCommand(
+    val action: MirrorActionType,
+    val maxWidth: Int = 1280,
+    val targetFps: Int = 60,
+    val bitrateBps: Int = 4_000_000,
+)
+
+enum class RemoteInputType {
+    UNSPECIFIED,
+    TOUCH_DOWN,
+    TOUCH_MOVE,
+    TOUCH_UP,
+    SCROLL,
+    KEY_BACK,
+    KEY_HOME,
+    KEY_RECENTS,
+    TEXT_COMMIT,
+}
+
+data class RemoteInputCommand(
+    val kind: RemoteInputType,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val scrollDy: Float = 0f,
+    val pointerId: Int = 0,
+    val text: String = "",
+)

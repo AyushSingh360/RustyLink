@@ -16,6 +16,9 @@ interface SyncRepository {
     val quickActions: StateFlow<List<QuickActionItemModel>>
     val quickActionResults: SharedFlow<QuickActionResultEvent>
     val autoPauseOnCallEnabled: StateFlow<Boolean>
+    val mirroringActive: StateFlow<Boolean>
+    val incomingMirrorControls: SharedFlow<MirrorControlCommand>
+    val incomingRemoteInputs: SharedFlow<RemoteInputCommand>
     val errors: SharedFlow<String>
 
     suspend fun startDaemon(): Result<Unit>
@@ -29,6 +32,18 @@ interface SyncRepository {
     suspend fun sendMediaState(state: MediaPlaybackState): Result<Unit>
     suspend fun sendMediaControl(control: MediaControlCommand): Result<Unit>
     suspend fun sendQuickAction(actionId: String, intValue: Int? = null): Result<String>
+    suspend fun sendMirrorControl(control: MirrorControlCommand): Result<Unit>
+    suspend fun startVideoStream(): Result<Unit>
+    fun pushVideoFrame(
+        flags: UByte,
+        width: UShort,
+        height: UShort,
+        rotationDeg: UShort,
+        ptsUs: ULong,
+        payload: ByteArray,
+    ): Result<Unit>
+    suspend fun stopVideoStream(): Result<Unit>
+    fun setMirroringActive(active: Boolean)
     fun setAutoPauseOnCallEnabled(enabled: Boolean)
     fun forgetTrustedPeer()
 }

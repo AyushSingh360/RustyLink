@@ -13,12 +13,16 @@ import dev.rustylink.android.domain.FileTransferRecord
 import dev.rustylink.android.domain.MediaActionType
 import dev.rustylink.android.domain.MediaControlCommand
 import dev.rustylink.android.domain.MediaPlaybackState
+import dev.rustylink.android.domain.MirrorActionType
+import dev.rustylink.android.domain.MirrorControlCommand
 import dev.rustylink.android.domain.NotificationReplyEvent
 import dev.rustylink.android.domain.PairingQrPayload
 import dev.rustylink.android.domain.PeerDevice
 import dev.rustylink.android.domain.PhoneNotification
 import dev.rustylink.android.domain.QuickActionItemModel
 import dev.rustylink.android.domain.QuickActionResultEvent
+import dev.rustylink.android.domain.RemoteInputCommand
+import dev.rustylink.android.domain.RemoteInputType
 import dev.rustylink.android.domain.SyncRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +43,8 @@ import uniffi.sync_ffi.FfiDeviceStatus
 import uniffi.sync_ffi.FfiMediaAction
 import uniffi.sync_ffi.FfiMediaControl
 import uniffi.sync_ffi.FfiMediaState
+import uniffi.sync_ffi.FfiMirrorAction
+import uniffi.sync_ffi.FfiMirrorControl
 import uniffi.sync_ffi.FfiNotification
 import uniffi.sync_ffi.FfiNotificationReply
 import uniffi.sync_ffi.FfiPeerInfo
@@ -46,6 +52,8 @@ import uniffi.sync_ffi.FfiQuickActionItem
 import uniffi.sync_ffi.FfiQuickActionRequest
 import uniffi.sync_ffi.FfiQuickActionResult
 import uniffi.sync_ffi.FfiReceivedFile
+import uniffi.sync_ffi.FfiRemoteInputEvent
+import uniffi.sync_ffi.FfiRemoteInputKind
 import uniffi.sync_ffi.SyncDaemon
 import uniffi.sync_ffi.SyncEventCallback
 import java.net.URLConnection
@@ -99,6 +107,15 @@ class SyncRepositoryImpl(
         prefs.getBoolean(KEY_AUTO_PAUSE_ON_CALL, false),
     )
     override val autoPauseOnCallEnabled: StateFlow<Boolean> = _autoPauseOnCallEnabled.asStateFlow()
+
+    private val _mirroringActive = MutableStateFlow(false)
+    override val mirroringActive: StateFlow<Boolean> = _mirroringActive.asStateFlow()
+
+    private val _incomingMirrorControls = MutableSharedFlow<MirrorControlCommand>(extraBufferCapacity = 32)
+    override val incomingMirrorControls: SharedFlow<MirrorControlCommand> = _incomingMirrorControls.asSharedFlow()
+
+    private val _incomingRemoteInputs = MutableSharedFlow<RemoteInputCommand>(extraBufferCapacity = 128)
+    override val incomingRemoteInputs: SharedFlow<RemoteInputCommand> = _incomingRemoteInputs.asSharedFlow()
 
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 32)
     override val errors: SharedFlow<String> = _errors.asSharedFlow()
@@ -195,6 +212,18 @@ class SyncRepositoryImpl(
             }
         }
 
+        override fun onMirrorControl(peerId: String, control: FfiMirrorControl) {
+            scope.launch {
+                _incomingMirrorControls.emit(control.toDomain())
+            }
+        }
+
+        override fun onRemoteInput(peerId: String, event: FfiRemoteInputEvent) {
+            scope.launch {
+                _incomingRemoteInputs.emit(event.toDomain())
+            }
+        }
+
         override fun onError(reason: String) {
             scope.launch { _errors.emit(reason) }
         }
@@ -216,6 +245,7 @@ class SyncRepositoryImpl(
             _connectedPeer.value = null
             _pcMediaState.value = null
             _quickActions.value = emptyList()
+            _mirroringActive.value = false
         }
     }
 
@@ -247,6 +277,7 @@ class SyncRepositoryImpl(
             _connectedPeer.value = null
             _pcMediaState.value = null
             _quickActions.value = emptyList()
+            _mirroringActive.value = false
         }
     }
 
@@ -378,6 +409,59 @@ class SyncRepositoryImpl(
             }
         }
 
+    override suspend fun sendMirrorControl(control: MirrorControlCommand): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                daemon.sendMirrorControl(peerId, control.toFfi())
+            }
+        }
+
+    override suspend fun startVideoStream(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                daemon.startVideoStream(peerId)
+                _mirroringActive.value = true
+            }
+        }
+
+    override fun pushVideoFrame(
+        flags: UByte,
+        width: UShort,
+        height: UShort,
+        rotationDeg: UShort,
+        ptsUs: ULong,
+        payload: ByteArray,
+    ): Result<Unit> = runCatching {
+        val peerId = _connectedPeer.value?.deviceId
+            ?: error("No desktop peer connected")
+        daemon.pushVideoFrame(
+            peerDeviceId = peerId,
+            flags = flags,
+            width = width,
+            height = height,
+            rotationDeg = rotationDeg,
+            ptsUs = ptsUs,
+            payload = payload,
+        )
+    }
+
+    override suspend fun stopVideoStream(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                _mirroringActive.value = false
+                val peerId = _connectedPeer.value?.deviceId ?: return@runCatching
+                daemon.stopVideoStream(peerId)
+            }
+        }
+
+    override fun setMirroringActive(active: Boolean) {
+        _mirroringActive.value = active
+    }
+
     override fun setAutoPauseOnCallEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_PAUSE_ON_CALL, enabled).apply()
         _autoPauseOnCallEnabled.value = enabled
@@ -503,6 +587,49 @@ class SyncRepositoryImpl(
         appId = appId,
         volume0To100 = volume0To100.coerceIn(0, 100).toUInt(),
         muted = muted,
+    )
+
+    private fun FfiMirrorControl.toDomain(): MirrorControlCommand = MirrorControlCommand(
+        action = when (action) {
+            FfiMirrorAction.UNSPECIFIED -> MirrorActionType.UNSPECIFIED
+            FfiMirrorAction.START_MIRROR -> MirrorActionType.START_MIRROR
+            FfiMirrorAction.STOP_MIRROR -> MirrorActionType.STOP_MIRROR
+            FfiMirrorAction.REQUEST_KEYFRAME -> MirrorActionType.REQUEST_KEYFRAME
+        },
+        maxWidth = maxWidth.toInt().coerceAtLeast(0),
+        targetFps = targetFps.toInt().coerceAtLeast(0),
+        bitrateBps = bitrateBps.toInt().coerceAtLeast(0),
+    )
+
+    private fun MirrorControlCommand.toFfi(): FfiMirrorControl = FfiMirrorControl(
+        action = when (action) {
+            MirrorActionType.UNSPECIFIED -> FfiMirrorAction.UNSPECIFIED
+            MirrorActionType.START_MIRROR -> FfiMirrorAction.START_MIRROR
+            MirrorActionType.STOP_MIRROR -> FfiMirrorAction.STOP_MIRROR
+            MirrorActionType.REQUEST_KEYFRAME -> FfiMirrorAction.REQUEST_KEYFRAME
+        },
+        maxWidth = maxWidth.coerceAtLeast(0).toUInt(),
+        targetFps = targetFps.coerceAtLeast(0).toUInt(),
+        bitrateBps = bitrateBps.coerceAtLeast(0).toUInt(),
+    )
+
+    private fun FfiRemoteInputEvent.toDomain(): RemoteInputCommand = RemoteInputCommand(
+        kind = when (kind) {
+            FfiRemoteInputKind.UNSPECIFIED -> RemoteInputType.UNSPECIFIED
+            FfiRemoteInputKind.TOUCH_DOWN -> RemoteInputType.TOUCH_DOWN
+            FfiRemoteInputKind.TOUCH_MOVE -> RemoteInputType.TOUCH_MOVE
+            FfiRemoteInputKind.TOUCH_UP -> RemoteInputType.TOUCH_UP
+            FfiRemoteInputKind.SCROLL -> RemoteInputType.SCROLL
+            FfiRemoteInputKind.KEY_BACK -> RemoteInputType.KEY_BACK
+            FfiRemoteInputKind.KEY_HOME -> RemoteInputType.KEY_HOME
+            FfiRemoteInputKind.KEY_RECENTS -> RemoteInputType.KEY_RECENTS
+            FfiRemoteInputKind.TEXT_COMMIT -> RemoteInputType.TEXT_COMMIT
+        },
+        x = x,
+        y = y,
+        scrollDy = scrollDy,
+        pointerId = pointerId,
+        text = text,
     )
 
     private companion object {

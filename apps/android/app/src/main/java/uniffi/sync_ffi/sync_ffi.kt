@@ -739,9 +739,15 @@ internal interface UniffiCallbackInterfaceSyncEventCallbackMethod9 : com.sun.jna
     fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`result`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceSyncEventCallbackMethod10 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod11 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod12 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerConnected", "onNotification", "onNotificationReply", "onClipboard", "onDeviceStatus", "onFileReceived", "onMediaState", "onMediaControl", "onQuickActionList", "onQuickActionResult", "onError")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerConnected", "onNotification", "onNotificationReply", "onClipboard", "onDeviceStatus", "onFileReceived", "onMediaState", "onMediaControl", "onQuickActionList", "onQuickActionResult", "onMirrorControl", "onRemoteInput", "onError")
 internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -755,7 +761,9 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
     @JvmField internal var `onMediaControl`: UniffiCallbackInterfaceSyncEventCallbackMethod7? = null,
     @JvmField internal var `onQuickActionList`: UniffiCallbackInterfaceSyncEventCallbackMethod8? = null,
     @JvmField internal var `onQuickActionResult`: UniffiCallbackInterfaceSyncEventCallbackMethod9? = null,
-    @JvmField internal var `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
+    @JvmField internal var `onMirrorControl`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
+    @JvmField internal var `onRemoteInput`: UniffiCallbackInterfaceSyncEventCallbackMethod11? = null,
+    @JvmField internal var `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod12? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -770,8 +778,10 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
         `onMediaControl`: UniffiCallbackInterfaceSyncEventCallbackMethod7? = null,
         `onQuickActionList`: UniffiCallbackInterfaceSyncEventCallbackMethod8? = null,
         `onQuickActionResult`: UniffiCallbackInterfaceSyncEventCallbackMethod9? = null,
-        `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
-    ): UniffiVTableCallbackInterfaceSyncEventCallback(`uniffiFree`,`uniffiClone`,`onPeerConnected`,`onNotification`,`onNotificationReply`,`onClipboard`,`onDeviceStatus`,`onFileReceived`,`onMediaState`,`onMediaControl`,`onQuickActionList`,`onQuickActionResult`,`onError`,), Structure.ByValue
+        `onMirrorControl`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
+        `onRemoteInput`: UniffiCallbackInterfaceSyncEventCallbackMethod11? = null,
+        `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod12? = null,
+    ): UniffiVTableCallbackInterfaceSyncEventCallback(`uniffiFree`,`uniffiClone`,`onPeerConnected`,`onNotification`,`onNotificationReply`,`onClipboard`,`onDeviceStatus`,`onFileReceived`,`onMediaState`,`onMediaControl`,`onQuickActionList`,`onQuickActionResult`,`onMirrorControl`,`onRemoteInput`,`onError`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceSyncEventCallback) {
         `uniffiFree` = other.`uniffiFree`
@@ -786,6 +796,8 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
         `onMediaControl` = other.`onMediaControl`
         `onQuickActionList` = other.`onQuickActionList`
         `onQuickActionResult` = other.`onQuickActionResult`
+        `onMirrorControl` = other.`onMirrorControl`
+        `onRemoteInput` = other.`onRemoteInput`
         `onError` = other.`onError`
     }
 
@@ -835,6 +847,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_pair_with_qr(
     ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_push_video_frame(
+    ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_clipboard(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_device_status(
@@ -847,6 +861,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_media_state(
     ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_mirror_control(
+    ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_notification(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_notification_reply(
@@ -855,7 +871,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_start_daemon(
     ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_start_video_stream(
+    ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_stop_daemon(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_stop_video_stream(
     ): Int
     external fun uniffi_sync_ffi_checksum_constructor_syncdaemon_new(
     ): Int
@@ -878,6 +898,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_list(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_result(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_mirror_control(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_remote_input(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_error(
     ): Int
@@ -927,6 +951,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_pair_with_qr(`ptr`: Long,`qrJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_push_video_frame(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`flags`: Byte,`width`: Short,`height`: Short,`rotationDeg`: Short,`ptsUs`: Long,`payload`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_clipboard(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,`mimeType`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_device_status(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`status`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -939,6 +965,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_media_state(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_send_mirror_control(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_notification(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`notification`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_notification_reply(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`notificationId`: RustBuffer.ByValue,`replyText`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -947,7 +975,11 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_start_daemon(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`bindAddr`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_start_video_stream(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_stop_daemon(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_stop_video_stream(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_sync_ffi_fn_init_callback_vtable_synceventcallback(`vtable`: UniffiVTableCallbackInterfaceSyncEventCallback,
     ): Unit
@@ -1102,6 +1134,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_pair_with_qr() and 0xFFFF) != 36945) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_push_video_frame() and 0xFFFF) != 26188) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_clipboard() and 0xFFFF) != 38138) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1120,6 +1155,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_media_state() and 0xFFFF) != 9394) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_mirror_control() and 0xFFFF) != 51812) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_notification() and 0xFFFF) != 62924) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1132,7 +1170,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_start_daemon() and 0xFFFF) != 640) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_start_video_stream() and 0xFFFF) != 10749) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_stop_daemon() and 0xFFFF) != 19004) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_stop_video_stream() and 0xFFFF) != 39805) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_sync_ffi_checksum_constructor_syncdaemon_new() and 0xFFFF) != 26167) {
@@ -1168,7 +1212,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_result() and 0xFFFF) != 10871) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_error() and 0xFFFF) != 46121) {
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_mirror_control() and 0xFFFF) != 52160) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_remote_input() and 0xFFFF) != 41409) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_error() and 0xFFFF) != 30986) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1362,6 +1412,60 @@ private class JavaLangRefCleanable(
 /**
  * @suppress
  */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUShort: FfiConverter<UShort, Short> {
+    override fun lift(value: Short): UShort {
+        return value.toUShort()
+    }
+
+    fun lift(value: Int): UShort {
+        return value.toUShort()
+    }
+
+    override fun read(buf: ByteBuffer): UShort {
+        return lift(buf.getShort())
+    }
+
+    override fun lower(value: UShort): Short {
+        return value.toShort()
+    }
+
+    override fun allocationSize(value: UShort) = 2UL
+
+    override fun write(value: UShort, buf: ByteBuffer) {
+        buf.putShort(value.toShort())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterUInt: FfiConverter<UInt, Int> {
     override fun lift(value: Int): UInt {
         return value.toUInt()
@@ -1385,6 +1489,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 /**
  * @suppress
  */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1402,6 +1529,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterFloat: FfiConverter<Float, Float> {
+    override fun lift(value: Float): Float {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Float {
+        return buf.getFloat()
+    }
+
+    override fun lower(value: Float): Float {
+        return value
+    }
+
+    override fun allocationSize(value: Float) = 4UL
+
+    override fun write(value: Float, buf: ByteBuffer) {
+        buf.putFloat(value)
     }
 }
 
@@ -1653,6 +1803,11 @@ public interface SyncDaemonInterface {
     fun `pairWithQr`(`qrJson`: kotlin.String): FfiPeerInfo
     
     /**
+     * Enqueues a single H.264 Annex-B video frame onto the active `0x03` stream for `peer_device_id`.
+     */
+    fun `pushVideoFrame`(`peerDeviceId`: kotlin.String, `flags`: kotlin.UByte, `width`: kotlin.UShort, `height`: kotlin.UShort, `rotationDeg`: kotlin.UShort, `ptsUs`: kotlin.ULong, `payload`: kotlin.ByteArray)
+    
+    /**
      * Sends a clipboard payload if it passes the SHA-256 loop guard.
      * Returns `true` if transmitted or `false` if suppressed as a recent echo.
      */
@@ -1684,6 +1839,11 @@ public interface SyncDaemonInterface {
     fun `sendMediaState`(`peerDeviceId`: kotlin.String, `state`: FfiMediaState)
     
     /**
+     * Sends a screen-mirroring control message (`StartMirror`, `StopMirror`, `RequestKeyframe`).
+     */
+    fun `sendMirrorControl`(`peerDeviceId`: kotlin.String, `control`: FfiMirrorControl)
+    
+    /**
      * Forwards a notification over the peer's control stream.
      */
     fun `sendNotification`(`peerDeviceId`: kotlin.String, `notification`: FfiNotification)
@@ -1705,9 +1865,19 @@ public interface SyncDaemonInterface {
     fun `startDaemon`(`deviceId`: kotlin.String, `deviceName`: kotlin.String, `bindAddr`: kotlin.String, `callback`: SyncEventCallback): kotlin.String
     
     /**
+     * Opens an outgoing `0x03` QUIC video stream and bounded send queue for `peer_device_id`.
+     */
+    fun `startVideoStream`(`peerDeviceId`: kotlin.String)
+    
+    /**
      * Gracefully stops the daemon, closes peer connections, and shuts down background tasks.
      */
     fun `stopDaemon`()
+    
+    /**
+     * Closes the active outgoing `0x03` video stream for `peer_device_id`.
+     */
+    fun `stopVideoStream`(`peerDeviceId`: kotlin.String)
     
     companion object
 }
@@ -1991,6 +2161,29 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
 
     
     /**
+     * Enqueues a single H.264 Annex-B video frame onto the active `0x03` stream for `peer_device_id`.
+     */
+    @Throws(FfiSyncException::class)override fun `pushVideoFrame`(`peerDeviceId`: kotlin.String, `flags`: kotlin.UByte, `width`: kotlin.UShort, `height`: kotlin.UShort, `rotationDeg`: kotlin.UShort, `ptsUs`: kotlin.ULong, `payload`: kotlin.ByteArray)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_push_video_frame(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),
+        FfiConverterUByte.lower(`flags`),
+        FfiConverterUShort.lower(`width`),
+        FfiConverterUShort.lower(`height`),
+        FfiConverterUShort.lower(`rotationDeg`),
+        FfiConverterULong.lower(`ptsUs`),
+        FfiConverterByteArray.lower(`payload`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Sends a clipboard payload if it passes the SHA-256 loop guard.
      * Returns `true` if transmitted or `false` if suppressed as a recent echo.
      */
@@ -2107,6 +2300,24 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
 
     
     /**
+     * Sends a screen-mirroring control message (`StartMirror`, `StopMirror`, `RequestKeyframe`).
+     */
+    @Throws(FfiSyncException::class)override fun `sendMirrorControl`(`peerDeviceId`: kotlin.String, `control`: FfiMirrorControl)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_send_mirror_control(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),
+        FfiConverterTypeFfiMirrorControl.lower(`control`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Forwards a notification over the peer's control stream.
      */
     @Throws(FfiSyncException::class)override fun `sendNotification`(`peerDeviceId`: kotlin.String, `notification`: FfiNotification)
@@ -2184,6 +2395,23 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
 
     
     /**
+     * Opens an outgoing `0x03` QUIC video stream and bounded send queue for `peer_device_id`.
+     */
+    @Throws(FfiSyncException::class)override fun `startVideoStream`(`peerDeviceId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_start_video_stream(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Gracefully stops the daemon, closes peer connections, and shuts down background tasks.
      */
     @Throws(FfiSyncException::class)override fun `stopDaemon`()
@@ -2193,6 +2421,23 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
     UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_stop_daemon(
         it,
         _status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Closes the active outgoing `0x03` video stream for `peer_device_id`.
+     */
+    @Throws(FfiSyncException::class)override fun `stopVideoStream`(`peerDeviceId`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_stop_video_stream(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),_status)
 }
     }
     
@@ -2570,6 +2815,57 @@ public object FfiConverterTypeFfiMediaState: FfiConverterRustBuffer<FfiMediaStat
 
 
 /**
+ * Screen mirroring control message (`MirrorControl`).
+ */
+data class FfiMirrorControl (
+    var `action`: FfiMirrorAction
+    , 
+    var `maxWidth`: kotlin.UInt
+    , 
+    var `targetFps`: kotlin.UInt
+    , 
+    var `bitrateBps`: kotlin.UInt
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMirrorControl: FfiConverterRustBuffer<FfiMirrorControl> {
+    override fun read(buf: ByteBuffer): FfiMirrorControl {
+        return FfiMirrorControl(
+            FfiConverterTypeFfiMirrorAction.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMirrorControl) = (
+            FfiConverterTypeFfiMirrorAction.allocationSize(value.`action`) +
+            FfiConverterUInt.allocationSize(value.`maxWidth`) +
+            FfiConverterUInt.allocationSize(value.`targetFps`) +
+            FfiConverterUInt.allocationSize(value.`bitrateBps`)
+    )
+
+    override fun write(value: FfiMirrorControl, buf: ByteBuffer) {
+            FfiConverterTypeFfiMirrorAction.write(value.`action`, buf)
+            FfiConverterUInt.write(value.`maxWidth`, buf)
+            FfiConverterUInt.write(value.`targetFps`, buf)
+            FfiConverterUInt.write(value.`bitrateBps`, buf)
+    }
+}
+
+
+
+/**
  * Notification payload forwarded between phone and desktop.
  */
 data class FfiNotification (
@@ -2917,6 +3213,67 @@ public object FfiConverterTypeFfiReceivedFile: FfiConverterRustBuffer<FfiReceive
 
 
 /**
+ * Remote input event sent from desktop viewer to Android (`RemoteInputEvent`).
+ */
+data class FfiRemoteInputEvent (
+    var `kind`: FfiRemoteInputKind
+    , 
+    var `x`: kotlin.Float
+    , 
+    var `y`: kotlin.Float
+    , 
+    var `scrollDy`: kotlin.Float
+    , 
+    var `pointerId`: kotlin.Int
+    , 
+    var `text`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRemoteInputEvent: FfiConverterRustBuffer<FfiRemoteInputEvent> {
+    override fun read(buf: ByteBuffer): FfiRemoteInputEvent {
+        return FfiRemoteInputEvent(
+            FfiConverterTypeFfiRemoteInputKind.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterFloat.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiRemoteInputEvent) = (
+            FfiConverterTypeFfiRemoteInputKind.allocationSize(value.`kind`) +
+            FfiConverterFloat.allocationSize(value.`x`) +
+            FfiConverterFloat.allocationSize(value.`y`) +
+            FfiConverterFloat.allocationSize(value.`scrollDy`) +
+            FfiConverterInt.allocationSize(value.`pointerId`) +
+            FfiConverterString.allocationSize(value.`text`)
+    )
+
+    override fun write(value: FfiRemoteInputEvent, buf: ByteBuffer) {
+            FfiConverterTypeFfiRemoteInputKind.write(value.`kind`, buf)
+            FfiConverterFloat.write(value.`x`, buf)
+            FfiConverterFloat.write(value.`y`, buf)
+            FfiConverterFloat.write(value.`scrollDy`, buf)
+            FfiConverterInt.write(value.`pointerId`, buf)
+            FfiConverterString.write(value.`text`, buf)
+    }
+}
+
+
+
+/**
  * Media control action (`MediaAction`).
  */
 
@@ -2953,6 +3310,89 @@ public object FfiConverterTypeFfiMediaAction: FfiConverterRustBuffer<FfiMediaAct
     override fun allocationSize(value: FfiMediaAction) = 4UL
 
     override fun write(value: FfiMediaAction, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Screen mirroring lifecycle action (`MirrorAction`).
+ */
+
+enum class FfiMirrorAction {
+    
+    UNSPECIFIED,
+    START_MIRROR,
+    STOP_MIRROR,
+    REQUEST_KEYFRAME;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMirrorAction: FfiConverterRustBuffer<FfiMirrorAction> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiMirrorAction.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiMirrorAction) = 4UL
+
+    override fun write(value: FfiMirrorAction, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+/**
+ * Remote input event kind (`RemoteInputKind`).
+ */
+
+enum class FfiRemoteInputKind {
+    
+    UNSPECIFIED,
+    TOUCH_DOWN,
+    TOUCH_MOVE,
+    TOUCH_UP,
+    SCROLL,
+    KEY_BACK,
+    KEY_HOME,
+    KEY_RECENTS,
+    TEXT_COMMIT;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiRemoteInputKind: FfiConverterRustBuffer<FfiRemoteInputKind> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiRemoteInputKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiRemoteInputKind) = 4UL
+
+    override fun write(value: FfiRemoteInputKind, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -3357,6 +3797,16 @@ public interface SyncEventCallback {
     fun `onQuickActionResult`(`peerId`: kotlin.String, `result`: FfiQuickActionResult)
     
     /**
+     * Invoked when a remote peer sends a screen-mirroring control message.
+     */
+    fun `onMirrorControl`(`peerId`: kotlin.String, `control`: FfiMirrorControl)
+    
+    /**
+     * Invoked when a remote peer sends a screen-mirroring remote input event.
+     */
+    fun `onRemoteInput`(`peerId`: kotlin.String, `event`: FfiRemoteInputEvent)
+    
+    /**
      * Invoked when a background daemon task encounters a non-fatal transport/accept error.
      */
     fun `onError`(`reason`: kotlin.String)
@@ -3497,7 +3947,33 @@ internal object uniffiCallbackInterfaceSyncEventCallback {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10 {
+    internal object `onMirrorControl`: UniffiCallbackInterfaceSyncEventCallbackMethod10 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onMirrorControl`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterTypeFfiMirrorControl.lift(`control`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onRemoteInput`: UniffiCallbackInterfaceSyncEventCallbackMethod11 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`event`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onRemoteInput`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterTypeFfiRemoteInputEvent.lift(`event`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod12 {
         override fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -3535,6 +4011,8 @@ internal object uniffiCallbackInterfaceSyncEventCallback {
         `onMediaControl`,
         `onQuickActionList`,
         `onQuickActionResult`,
+        `onMirrorControl`,
+        `onRemoteInput`,
         `onError`,
     )
 

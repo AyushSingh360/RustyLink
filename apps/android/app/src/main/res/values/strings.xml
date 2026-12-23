@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">RustyLink</string>
     <string name="notification_listener_label">RustyLink Notification Sync</string>
+    <string name="accessibility_service_label">RustyLink Remote Control</string>
+    <string name="accessibility_service_description">Optional: Allows your paired PC to perform touch, scroll, navigation, and text input gestures while screen mirroring is active.</string>
 </resources>

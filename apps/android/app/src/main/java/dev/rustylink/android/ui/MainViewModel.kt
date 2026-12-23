@@ -3,6 +3,7 @@ package dev.rustylink.android.ui
 import android.Manifest
 import android.app.Application
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
@@ -17,11 +18,15 @@ import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
 import dev.rustylink.android.domain.MediaControlCommand
 import dev.rustylink.android.domain.MediaPlaybackState
+import dev.rustylink.android.domain.MirrorActionType
+import dev.rustylink.android.domain.MirrorControlCommand
 import dev.rustylink.android.domain.PeerDevice
 import dev.rustylink.android.domain.QuickActionItemModel
 import dev.rustylink.android.domain.QuickActionResultEvent
+import dev.rustylink.android.service.RustyLinkAccessibilityService
 import dev.rustylink.android.service.RustyLinkForegroundService
 import dev.rustylink.android.service.RustyLinkNotificationListener
+import dev.rustylink.android.service.ScreenMirrorForegroundService
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -50,6 +55,8 @@ data class MainUiState(
     val lastQuickActionResult: QuickActionResultEvent? = null,
     val autoPauseOnCallEnabled: Boolean = false,
     val phoneStatePermissionGranted: Boolean = false,
+    val mirroringActive: Boolean = false,
+    val accessibilityServiceEnabled: Boolean = false,
     val batteryPercent: Int = 0,
     val isCharging: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
@@ -69,10 +76,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _batteryOptimizationIgnored = MutableStateFlow(checkBatteryOptimization())
     private val _notificationListenerEnabled = MutableStateFlow(checkNotificationListener())
     private val _phoneStatePermissionGranted = MutableStateFlow(checkPhoneStatePermission())
+    private val _accessibilityServiceEnabled = MutableStateFlow(checkAccessibilityService())
     private val _lastQuickActionResult = MutableStateFlow<QuickActionResultEvent?>(null)
 
     private val _effects = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val effects: SharedFlow<String> = _effects.asSharedFlow()
+
+    private val _mirrorConsentRequests = MutableSharedFlow<MirrorControlCommand>(extraBufferCapacity = 8)
+    val mirrorConsentRequests: SharedFlow<MirrorControlCommand> = _mirrorConsentRequests.asSharedFlow()
 
     private val systemStateFlow = combine(
         _reducedTransparency,
@@ -81,6 +92,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _batteryOptimizationIgnored,
         _notificationListenerEnabled,
         _phoneStatePermissionGranted,
+        _accessibilityServiceEnabled,
         _lastQuickActionResult,
     ) { values ->
         SystemUiFlags(
@@ -90,7 +102,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             batteryOptimizationIgnored = values[3] as Boolean,
             notificationListenerEnabled = values[4] as Boolean,
             phoneStatePermissionGranted = values[5] as Boolean,
-            lastQuickActionResult = values[6] as QuickActionResultEvent?,
+            accessibilityServiceEnabled = values[6] as Boolean,
+            lastQuickActionResult = values[7] as QuickActionResultEvent?,
         )
     }
 
@@ -103,6 +116,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.pcMediaState,
         repo.quickActions,
         repo.autoPauseOnCallEnabled,
+        repo.mirroringActive,
         systemStateFlow,
     ) { values ->
         val daemonRunning = values[0] as Boolean
@@ -115,7 +129,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("UNCHECKED_CAST")
         val quickActions = values[6] as List<QuickActionItemModel>
         val autoPauseOnCall = values[7] as Boolean
-        val sys = values[8] as SystemUiFlags
+        val mirroringActive = values[8] as Boolean
+        val sys = values[9] as SystemUiFlags
 
         val bm = app.getSystemService(BatteryManager::class.java)
         val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
@@ -132,6 +147,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lastQuickActionResult = sys.lastQuickActionResult,
             autoPauseOnCallEnabled = autoPauseOnCall,
             phoneStatePermissionGranted = sys.phoneStatePermissionGranted,
+            mirroringActive = mirroringActive,
+            accessibilityServiceEnabled = sys.accessibilityServiceEnabled,
             batteryPercent = batteryPct,
             isCharging = charging,
             batteryOptimizationIgnored = sys.batteryOptimizationIgnored,
@@ -161,12 +178,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _effects.emit(label)
             }
         }
+        viewModelScope.launch {
+            repo.incomingMirrorControls.collect { control ->
+                if (control.action == MirrorActionType.START_MIRROR && !repo.mirroringActive.value) {
+                    _mirrorConsentRequests.emit(control)
+                }
+            }
+        }
     }
 
     fun refreshSystemPermissions() {
         _batteryOptimizationIgnored.value = checkBatteryOptimization()
         _notificationListenerEnabled.value = checkNotificationListener()
         _phoneStatePermissionGranted.value = checkPhoneStatePermission()
+        _accessibilityServiceEnabled.value = checkAccessibilityService()
     }
 
     fun selectTab(tab: RustyTab) {
@@ -273,6 +298,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestStartMirror() {
+        viewModelScope.launch {
+            if (repo.connectedPeer.value == null) {
+                _effects.emit("Connect to a desktop peer before mirroring")
+                return@launch
+            }
+            if (repo.mirroringActive.value) return@launch
+            _mirrorConsentRequests.emit(
+                MirrorControlCommand(action = MirrorActionType.START_MIRROR),
+            )
+        }
+    }
+
+    fun stopScreenMirror() {
+        ScreenMirrorForegroundService.stop(app)
+    }
+
+    fun onMirrorConsentGranted(resultCode: Int, data: Intent, command: MirrorControlCommand) {
+        ScreenMirrorForegroundService.start(
+            context = app,
+            resultCode = resultCode,
+            resultData = data,
+            maxWidth = command.maxWidth.takeIf { it > 0 } ?: 1280,
+            targetFps = command.targetFps.takeIf { it > 0 } ?: 60,
+            bitrateBps = command.bitrateBps.takeIf { it > 0 } ?: 4_000_000,
+        )
+    }
+
+    fun onMirrorConsentDenied() {
+        viewModelScope.launch {
+            _effects.emit("Screen capture permission denied")
+            if (repo.connectedPeer.value != null) {
+                repo.sendMirrorControl(MirrorControlCommand(action = MirrorActionType.STOP_MIRROR))
+            }
+        }
+    }
+
     private fun checkBatteryOptimization(): Boolean {
         val pm = app.getSystemService(PowerManager::class.java) ?: return false
         return pm.isIgnoringBatteryOptimizations(app.packageName)
@@ -289,6 +351,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun checkAccessibilityService(): Boolean {
+        val enabled = Settings.Secure.getInt(
+            app.contentResolver,
+            Settings.Secure.ACCESSIBILITY_ENABLED,
+            0,
+        ) == 1
+        if (!enabled) return false
+        val flat = Settings.Secure.getString(
+            app.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val expected = ComponentName(app, RustyLinkAccessibilityService::class.java).flattenToString()
+        return flat.split(':').any { it.equals(expected, ignoreCase = true) }
+    }
+
     private data class SystemUiFlags(
         val reducedTransparency: Boolean,
         val scannerOpen: Boolean,
@@ -296,6 +373,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val batteryOptimizationIgnored: Boolean,
         val notificationListenerEnabled: Boolean,
         val phoneStatePermissionGranted: Boolean,
+        val accessibilityServiceEnabled: Boolean,
         val lastQuickActionResult: QuickActionResultEvent?,
     )
 }

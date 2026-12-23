@@ -19,12 +19,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +66,9 @@ fun DashboardScreen(
     onToggleReducedTransparency: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
+    onStartMirror: () -> Unit,
+    onStopMirror: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onToggleAutoPauseOnCall: (Boolean) -> Unit,
     onSendClipboardText: (String) -> Unit,
     onCopyCurrentSystemClipboard: () -> Unit,
@@ -229,6 +234,117 @@ fun DashboardScreen(
                                 Text("Stop Service")
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Screen Mirroring Control
+        item {
+            GlassCard(
+                reducedTransparency = state.reducedTransparency,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cast,
+                        contentDescription = null,
+                        tint = if (state.mirroringActive) {
+                            RustyGlassTokens.AccentEmerald
+                        } else {
+                            RustyGlassTokens.AccentPrimary
+                        },
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Screen Mirroring",
+                            color = RustyGlassTokens.InkPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                        Text(
+                            text = when {
+                                state.mirroringActive -> "Active · Streaming H.264 to PC"
+                                state.connectedPeer != null -> "Ready · Cast screen to ${state.connectedPeer.deviceName}"
+                                else -> "Connect to a desktop peer to mirror"
+                            },
+                            color = RustyGlassTokens.InkSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (state.mirroringActive) {
+                        OutlinedButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onStopMirror()
+                            },
+                        ) {
+                            Text("Stop Mirror")
+                        }
+                    } else {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onStartMirror()
+                            },
+                            enabled = state.connectedPeer != null,
+                        ) {
+                            Text("Start Mirror")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Onboarding: Accessibility Remote Control (Opt-in)
+        item {
+            GlassCard(
+                reducedTransparency = state.reducedTransparency,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TouchApp,
+                            contentDescription = null,
+                            tint = if (state.accessibilityServiceEnabled) {
+                                RustyGlassTokens.AccentEmerald
+                            } else {
+                                RustyGlassTokens.AccentPrimary
+                            },
+                        )
+                        Text(
+                            text = "Remote Control (Accessibility)",
+                            color = RustyGlassTokens.InkPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                    }
+                    Text(
+                        text = if (state.accessibilityServiceEnabled) {
+                            "Enabled · Paired PC can send touch, scroll, navigation, and text input."
+                        } else {
+                            "Disabled by default · Enable RustyLink Remote Control in Accessibility Settings to allow PC touch & key input."
+                        },
+                        color = RustyGlassTokens.InkSecondary,
+                        fontSize = 12.sp,
+                    )
+                    OutlinedButton(onClick = onOpenAccessibilitySettings) {
+                        Text(if (state.accessibilityServiceEnabled) "Accessibility Settings" else "Enable Remote Control")
                     }
                 }
             }

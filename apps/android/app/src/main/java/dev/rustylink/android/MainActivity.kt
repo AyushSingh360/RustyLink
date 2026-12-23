@@ -2,11 +2,13 @@ package dev.rustylink.android
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.rustylink.android.domain.MirrorActionType
+import dev.rustylink.android.domain.MirrorControlCommand
 import dev.rustylink.android.ui.MainViewModel
 import dev.rustylink.android.ui.RustyTab
 import dev.rustylink.android.ui.screens.ActionsScreen
@@ -60,6 +64,21 @@ class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
 
     private var hasCameraPermission by mutableStateOf(false)
+    private var pendingMirrorCommand: MirrorControlCommand? = null
+
+    private val mediaProjectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val command = pendingMirrorCommand
+            ?: MirrorControlCommand(action = MirrorActionType.START_MIRROR)
+        pendingMirrorCommand = null
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            viewModel.onMirrorConsentGranted(result.resultCode, data, command)
+        } else {
+            viewModel.onMirrorConsentDenied()
+        }
+    }
 
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -110,6 +129,21 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.effects.collect { message ->
                     snackbarHostState.showSnackbar(message)
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                viewModel.mirrorConsentRequests.collect { command ->
+                    if (pendingMirrorCommand == null) {
+                        pendingMirrorCommand = command
+                        val mpm = getSystemService(MediaProjectionManager::class.java)
+                        if (mpm != null) {
+                            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        } else {
+                            pendingMirrorCommand = null
+                            viewModel.onMirrorConsentDenied()
+                        }
+                    }
                 }
             }
 
@@ -173,6 +207,11 @@ class MainActivity : ComponentActivity() {
                                         onRequestBatteryExemption = { openBatteryOptimizationSettings() },
                                         onOpenNotificationSettings = {
                                             startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                        },
+                                        onStartMirror = viewModel::requestStartMirror,
+                                        onStopMirror = viewModel::stopScreenMirror,
+                                        onOpenAccessibilitySettings = {
+                                            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                         },
                                         onToggleAutoPauseOnCall = { enabled ->
                                             if (enabled &&
