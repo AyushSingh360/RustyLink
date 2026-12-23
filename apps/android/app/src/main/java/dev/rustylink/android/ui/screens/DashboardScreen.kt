@@ -2,6 +2,7 @@ package dev.rustylink.android.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -17,9 +17,9 @@ import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
@@ -33,11 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.rustylink.android.domain.FileTransferRecord
 import dev.rustylink.android.ui.MainUiState
 import dev.rustylink.android.ui.theme.GlassCard
 import dev.rustylink.android.ui.theme.RustyGlassTokens
@@ -45,6 +46,7 @@ import dev.rustylink.android.ui.theme.RustyGlassTokens
 @Composable
 fun DashboardScreen(
     state: MainUiState,
+    contentPadding: PaddingValues,
     onOpenScanner: () -> Unit,
     onStartDaemon: () -> Unit,
     onStopDaemon: () -> Unit,
@@ -52,17 +54,17 @@ fun DashboardScreen(
     onToggleReducedTransparency: () -> Unit,
     onRequestBatteryExemption: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
+    onToggleAutoPauseOnCall: (Boolean) -> Unit,
     onSendClipboardText: (String) -> Unit,
     onCopyCurrentSystemClipboard: () -> Unit,
     onApplyRemoteClipboard: (String) -> Unit,
-    onPickFile: () -> Unit,
 ) {
     var clipboardDraft by remember { mutableStateOf("") }
+    val haptic = LocalHapticFeedback.current
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Header & Reduced Transparency Toggle
@@ -76,7 +78,7 @@ fun DashboardScreen(
                     Text(
                         text = "RustyLink",
                         color = RustyGlassTokens.InkPrimary,
-                        fontSize = 22.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
@@ -96,7 +98,10 @@ fun DashboardScreen(
                     )
                     Switch(
                         checked = state.reducedTransparency,
-                        onCheckedChange = { onToggleReducedTransparency() },
+                        onCheckedChange = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleReducedTransparency()
+                        },
                     )
                 }
             }
@@ -161,7 +166,10 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Button(
-                            onClick = onOpenScanner,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenScanner()
+                            },
                             modifier = Modifier.weight(1f),
                         ) {
                             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
@@ -192,6 +200,58 @@ fun DashboardScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Onboarding: Auto-Pause PC Media on Call (Opt-in)
+        item {
+            GlassCard(
+                reducedTransparency = state.reducedTransparency,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PhoneInTalk,
+                        contentDescription = null,
+                        tint = if (state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted) {
+                            RustyGlassTokens.AccentEmerald
+                        } else {
+                            RustyGlassTokens.AccentPrimary
+                        },
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Auto-Pause PC Media on Call",
+                            color = RustyGlassTokens.InkPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                        Text(
+                            text = if (!state.phoneStatePermissionGranted) {
+                                "Opt-in: grants READ_PHONE_STATE to pause PC media when ringing."
+                            } else if (state.autoPauseOnCallEnabled) {
+                                "Active · Pauses PC playback during incoming or active calls."
+                            } else {
+                                "Disabled · Toggle on to pause PC media on phone calls."
+                            },
+                            color = RustyGlassTokens.InkSecondary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Switch(
+                        checked = state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted,
+                        onCheckedChange = { checked ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleAutoPauseOnCall(checked)
+                        },
+                    )
                 }
             }
         }
@@ -256,13 +316,13 @@ fun DashboardScreen(
                                 tint = RustyGlassTokens.AccentPrimary,
                             )
                             Text(
-                                text = "Enable Notification Mirroring & Replies",
+                                text = "Enable Notification & Media Access",
                                 color = RustyGlassTokens.InkPrimary,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Text(
-                            text = "Grant Notification Access to forward alerts and handle desktop RemoteInput replies.",
+                            text = "Grant Notification Access to mirror alerts, handle RemoteInput replies, and sync phone media sessions.",
                             color = RustyGlassTokens.InkSecondary,
                             fontSize = 12.sp,
                         )
@@ -324,6 +384,7 @@ fun DashboardScreen(
                         )
                         Button(
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSendClipboardText(clipboardDraft)
                                 clipboardDraft = ""
                             },
@@ -356,98 +417,6 @@ fun DashboardScreen(
             }
         }
 
-        // File Transfer & Share Sheet Card
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "File Transfer (Stream 0x02)",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = "64 KB chunks · 100 MB limit · Share Sheet supported",
-                                color = RustyGlassTokens.InkMuted,
-                                fontSize = 11.sp,
-                            )
-                        }
-                        Button(
-                            onClick = onPickFile,
-                            enabled = state.connectedPeer != null,
-                        ) {
-                            Icon(Icons.Default.UploadFile, contentDescription = null)
-                            Spacer(Modifier.padding(start = 6.dp))
-                            Text("Send File")
-                        }
-                    }
-                }
-            }
-        }
-
-        items(state.transfers, key = { it.transferId }) { tx ->
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 12.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = tx.fileName,
-                            color = RustyGlassTokens.InkPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = tx.status.name,
-                            color = when (tx.status) {
-                                FileTransferRecord.Status.COMPLETED -> RustyGlassTokens.AccentEmerald
-                                FileTransferRecord.Status.FAILED -> RustyGlassTokens.AccentRose
-                                FileTransferRecord.Status.TRANSFERRING -> RustyGlassTokens.AccentPrimary
-                            },
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    Text(
-                        text = if (tx.savedLocation != null) {
-                            "${tx.totalBytes / 1024} KB · Saved to ${tx.savedLocation}"
-                        } else {
-                            "${tx.totalBytes / 1024} KB · sha256:${tx.sha256.take(12)}..."
-                        },
-                        color = RustyGlassTokens.InkMuted,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                    if (tx.errorMessage != null) {
-                        Text(
-                            text = tx.errorMessage,
-                            color = RustyGlassTokens.AccentRose,
-                            fontSize = 11.sp,
-                        )
-                    }
-                }
-            }
-        }
-
-        item { Spacer(Modifier.height(24.dp)) }
+        item { Spacer(Modifier.height(4.dp)) }
     }
 }
