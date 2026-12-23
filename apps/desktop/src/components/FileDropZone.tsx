@@ -167,7 +167,9 @@ export function FileDropZone({
                   </span>
                   <span>
                     {tx.status === "completed"
-                      ? `SHA-256: ${tx.sha256.slice(0, 12)}...`
+                      ? tx.saved_path
+                        ? `Saved: ${tx.saved_path}`
+                        : `SHA-256: ${tx.sha256.slice(0, 12)}...`
                       : tx.status === "failed" || tx.status === "cancelled"
                         ? tx.error_message ?? tx.status
                         : "Streaming..."}
