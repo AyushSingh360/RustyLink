@@ -6,6 +6,7 @@ pub mod error;
 pub mod framing;
 pub mod pairing;
 pub mod plugin;
+pub mod stream_video;
 pub mod transfer;
 pub mod transport;
 
@@ -15,6 +16,10 @@ pub use error::SyncError;
 pub use framing::StreamType;
 pub use pairing::{cert_fingerprint, sha256_hex, DeviceIdentity, TofuQrPayload, TrustedPeers};
 pub use plugin::{CompletedFileTransfer, PluginRegistry, SyncPlugin};
+pub use stream_video::{
+    VideoFrame, VideoSendQueue, MAX_VIDEO_FRAME_BYTES, VIDEO_CODEC_H264, VIDEO_FLAG_CONFIG,
+    VIDEO_FLAG_KEYFRAME, VIDEO_FRAME_HEADER_BYTES, VIDEO_QUEUE_CAPACITY,
+};
 pub use sync_proto;
 pub use transfer::FILE_CHUNK_SIZE;
 pub use transport::{PeerSession, SyncNode};

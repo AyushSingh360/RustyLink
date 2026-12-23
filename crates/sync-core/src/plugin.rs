@@ -1,11 +1,12 @@
 //! Modular `SyncPlugin` trait and plugin registry covering Tier 1 features.
 
 use crate::error::SyncError;
+use crate::stream_video::VideoFrame;
 use async_trait::async_trait;
 use std::sync::Arc;
 use sync_proto::v1::{
-    ClipboardPayload, DeviceStatus, MediaControl, MediaState, Notification, NotificationReply,
-    QuickActionList, QuickActionRequest, QuickActionResult,
+    ClipboardPayload, DeviceStatus, MediaControl, MediaState, MirrorControl, Notification,
+    NotificationReply, QuickActionList, QuickActionRequest, QuickActionResult, RemoteInputEvent,
 };
 use tokio::sync::RwLock;
 
@@ -109,6 +110,29 @@ pub trait SyncPlugin: Send + Sync {
         &self,
         _peer_id: &str,
         _result: QuickActionResult,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer sends a `MirrorControl` command (`START_MIRROR`/`STOP_MIRROR`/`REQUEST_KEYFRAME`).
+    async fn on_mirror_control(
+        &self,
+        _peer_id: &str,
+        _control: MirrorControl,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when an incoming `0x03` video stream delivers a decoded `VideoFrame`.
+    async fn on_video_frame(&self, _peer_id: &str, _frame: VideoFrame) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer sends a `RemoteInputEvent` (via datagram or control stream).
+    async fn on_remote_input(
+        &self,
+        _peer_id: &str,
+        _event: RemoteInputEvent,
     ) -> Result<(), SyncError> {
         Ok(())
     }
@@ -264,6 +288,45 @@ impl PluginRegistry {
             plugin
                 .on_quick_action_result(peer_id, result.clone())
                 .await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `MirrorControl` command to all registered plugins.
+    pub async fn dispatch_mirror_control(
+        &self,
+        peer_id: &str,
+        control: MirrorControl,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_mirror_control(peer_id, control).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `VideoFrame` received over stream `0x03` to all registered plugins.
+    pub async fn dispatch_video_frame(
+        &self,
+        peer_id: &str,
+        frame: VideoFrame,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_video_frame(peer_id, frame.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `RemoteInputEvent` to all registered plugins.
+    pub async fn dispatch_remote_input(
+        &self,
+        peer_id: &str,
+        event: RemoteInputEvent,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_remote_input(peer_id, event.clone()).await?;
         }
         Ok(())
     }

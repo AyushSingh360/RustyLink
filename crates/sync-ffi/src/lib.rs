@@ -10,12 +10,12 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 use sync_core::{
     CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry, SyncError, SyncNode,
-    SyncPlugin, TofuQrPayload,
+    SyncPlugin, TofuQrPayload, VideoFrame, VideoSendQueue, VIDEO_CODEC_H264,
 };
 use sync_proto::v1::{
     AppVolume, ClipboardPayload, DeviceStatus, FileAck, MediaAction, MediaControl, MediaState,
-    Notification, NotificationReply, QuickActionItem, QuickActionList, QuickActionRequest,
-    QuickActionResult,
+    MirrorAction, MirrorControl, Notification, NotificationReply, QuickActionItem, QuickActionList,
+    QuickActionRequest, QuickActionResult, RemoteInputEvent, RemoteInputKind,
 };
 use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
 use tokio::sync::RwLock;
@@ -495,6 +495,155 @@ impl From<QuickActionResult> for FfiQuickActionResult {
     }
 }
 
+/// Screen mirroring lifecycle action (`MirrorAction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiMirrorAction {
+    Unspecified,
+    StartMirror,
+    StopMirror,
+    RequestKeyframe,
+}
+
+impl From<MirrorAction> for FfiMirrorAction {
+    fn from(a: MirrorAction) -> Self {
+        match a {
+            MirrorAction::Unspecified => Self::Unspecified,
+            MirrorAction::StartMirror => Self::StartMirror,
+            MirrorAction::StopMirror => Self::StopMirror,
+            MirrorAction::RequestKeyframe => Self::RequestKeyframe,
+        }
+    }
+}
+
+impl From<FfiMirrorAction> for MirrorAction {
+    fn from(a: FfiMirrorAction) -> Self {
+        match a {
+            FfiMirrorAction::Unspecified => Self::Unspecified,
+            FfiMirrorAction::StartMirror => Self::StartMirror,
+            FfiMirrorAction::StopMirror => Self::StopMirror,
+            FfiMirrorAction::RequestKeyframe => Self::RequestKeyframe,
+        }
+    }
+}
+
+/// Screen mirroring control message (`MirrorControl`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMirrorControl {
+    pub action: FfiMirrorAction,
+    pub max_width: u32,
+    pub target_fps: u32,
+    pub bitrate_bps: u32,
+}
+
+impl From<MirrorControl> for FfiMirrorControl {
+    fn from(c: MirrorControl) -> Self {
+        let action = MirrorAction::try_from(c.action).unwrap_or(MirrorAction::Unspecified);
+        Self {
+            action: action.into(),
+            max_width: c.max_width,
+            target_fps: c.target_fps,
+            bitrate_bps: c.bitrate_bps,
+        }
+    }
+}
+
+impl From<FfiMirrorControl> for MirrorControl {
+    fn from(c: FfiMirrorControl) -> Self {
+        let action: MirrorAction = c.action.into();
+        Self {
+            action: action as i32,
+            max_width: c.max_width,
+            target_fps: c.target_fps,
+            bitrate_bps: c.bitrate_bps,
+        }
+    }
+}
+
+/// Remote input event kind (`RemoteInputKind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiRemoteInputKind {
+    Unspecified,
+    TouchDown,
+    TouchMove,
+    TouchUp,
+    Scroll,
+    KeyBack,
+    KeyHome,
+    KeyRecents,
+    TextCommit,
+}
+
+impl From<RemoteInputKind> for FfiRemoteInputKind {
+    fn from(k: RemoteInputKind) -> Self {
+        match k {
+            RemoteInputKind::Unspecified => Self::Unspecified,
+            RemoteInputKind::TouchDown => Self::TouchDown,
+            RemoteInputKind::TouchMove => Self::TouchMove,
+            RemoteInputKind::TouchUp => Self::TouchUp,
+            RemoteInputKind::Scroll => Self::Scroll,
+            RemoteInputKind::KeyBack => Self::KeyBack,
+            RemoteInputKind::KeyHome => Self::KeyHome,
+            RemoteInputKind::KeyRecents => Self::KeyRecents,
+            RemoteInputKind::TextCommit => Self::TextCommit,
+        }
+    }
+}
+
+impl From<FfiRemoteInputKind> for RemoteInputKind {
+    fn from(k: FfiRemoteInputKind) -> Self {
+        match k {
+            FfiRemoteInputKind::Unspecified => Self::Unspecified,
+            FfiRemoteInputKind::TouchDown => Self::TouchDown,
+            FfiRemoteInputKind::TouchMove => Self::TouchMove,
+            FfiRemoteInputKind::TouchUp => Self::TouchUp,
+            FfiRemoteInputKind::Scroll => Self::Scroll,
+            FfiRemoteInputKind::KeyBack => Self::KeyBack,
+            FfiRemoteInputKind::KeyHome => Self::KeyHome,
+            FfiRemoteInputKind::KeyRecents => Self::KeyRecents,
+            FfiRemoteInputKind::TextCommit => Self::TextCommit,
+        }
+    }
+}
+
+/// Remote input event sent from desktop viewer to Android (`RemoteInputEvent`).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FfiRemoteInputEvent {
+    pub kind: FfiRemoteInputKind,
+    pub x: f32,
+    pub y: f32,
+    pub scroll_dy: f32,
+    pub pointer_id: i32,
+    pub text: String,
+}
+
+impl From<RemoteInputEvent> for FfiRemoteInputEvent {
+    fn from(e: RemoteInputEvent) -> Self {
+        let kind = RemoteInputKind::try_from(e.kind).unwrap_or(RemoteInputKind::Unspecified);
+        Self {
+            kind: kind.into(),
+            x: e.x,
+            y: e.y,
+            scroll_dy: e.scroll_dy,
+            pointer_id: e.pointer_id,
+            text: e.text,
+        }
+    }
+}
+
+impl From<FfiRemoteInputEvent> for RemoteInputEvent {
+    fn from(e: FfiRemoteInputEvent) -> Self {
+        let kind: RemoteInputKind = e.kind.into();
+        Self {
+            kind: kind as i32,
+            x: e.x,
+            y: e.y,
+            scroll_dy: e.scroll_dy,
+            pointer_id: e.pointer_id,
+            text: e.text,
+        }
+    }
+}
+
 /// Foreign callback listener invoked in FIFO order on incoming RustyLink events.
 #[uniffi::export(callback_interface)]
 pub trait SyncEventCallback: Send + Sync {
@@ -527,6 +676,12 @@ pub trait SyncEventCallback: Send + Sync {
 
     /// Invoked when the desktop reports the result of a quick-action request.
     fn on_quick_action_result(&self, peer_id: String, result: FfiQuickActionResult);
+
+    /// Invoked when a remote peer sends a screen-mirroring control message.
+    fn on_mirror_control(&self, peer_id: String, control: FfiMirrorControl);
+
+    /// Invoked when a remote peer sends a screen-mirroring remote input event.
+    fn on_remote_input(&self, peer_id: String, event: FfiRemoteInputEvent);
 
     /// Invoked when a background daemon task encounters a non-fatal transport/accept error.
     fn on_error(&self, reason: String);
@@ -569,6 +724,14 @@ enum CallbackEvent {
     QuickActionResult {
         peer_id: String,
         result: FfiQuickActionResult,
+    },
+    MirrorControl {
+        peer_id: String,
+        control: FfiMirrorControl,
+    },
+    RemoteInput {
+        peer_id: String,
+        event: FfiRemoteInputEvent,
     },
     Error(String),
     Shutdown,
@@ -683,6 +846,30 @@ impl SyncPlugin for FfiBridgePlugin {
         });
         Ok(())
     }
+
+    async fn on_mirror_control(
+        &self,
+        peer_id: &str,
+        control: MirrorControl,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::MirrorControl {
+            peer_id: peer_id.to_string(),
+            control: control.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_remote_input(
+        &self,
+        peer_id: &str,
+        event: RemoteInputEvent,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::RemoteInput {
+            peer_id: peer_id.to_string(),
+            event: event.into(),
+        });
+        Ok(())
+    }
 }
 
 enum LifecycleState {
@@ -696,6 +883,7 @@ struct DaemonState {
     runtime: Mutex<Option<Runtime>>,
     node: Arc<SyncNode>,
     sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
+    video_queues: Mutex<HashMap<String, VideoSendQueue>>,
     cb_tx: Mutex<Option<mpsc::Sender<CallbackEvent>>>,
     cb_thread: Mutex<Option<JoinHandle<()>>>,
     accept_task: Mutex<Option<TokioJoinHandle<()>>>,
@@ -703,6 +891,11 @@ struct DaemonState {
 
 impl DaemonState {
     fn shutdown(&self) {
+        if let Ok(mut queues) = self.video_queues.lock() {
+            for (_, q) in queues.drain() {
+                q.close();
+            }
+        }
         if let Ok(mut task_guard) = self.accept_task.lock() {
             if let Some(task) = task_guard.take() {
                 task.abort();
@@ -1078,9 +1271,100 @@ impl SyncDaemon {
         })
     }
 
+    /// Sends a screen-mirroring control message (`StartMirror`, `StopMirror`, `RequestKeyframe`).
+    pub fn send_mirror_control(
+        &self,
+        peer_device_id: String,
+        control: FfiMirrorControl,
+    ) -> Result<(), FfiSyncError> {
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_mirror_control(control.into()).await?;
+            Ok(())
+        })
+    }
+
+    /// Opens an outgoing `0x03` QUIC video stream and bounded send queue for `peer_device_id`.
+    pub fn start_video_stream(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        let peer_key = peer_device_id.clone();
+        let queue = self.run_with_session(&peer_device_id, |session| async move {
+            session
+                .start_video_stream()
+                .await
+                .map_err(FfiSyncError::from)
+        })?;
+        let state = self.active_state()?;
+        let mut guard = state
+            .video_queues
+            .lock()
+            .map_err(|_| FfiSyncError::Closed)?;
+        if let Some(old) = guard.insert(peer_key, queue) {
+            old.close();
+        }
+        Ok(())
+    }
+
+    /// Enqueues a single H.264 Annex-B video frame onto the active `0x03` stream for `peer_device_id`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_video_frame(
+        &self,
+        peer_device_id: String,
+        flags: u8,
+        width: u16,
+        height: u16,
+        rotation_deg: u16,
+        pts_us: u64,
+        payload: Vec<u8>,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        if payload.is_empty() {
+            return Err(FfiSyncError::InvalidArgument {
+                reason: "video frame payload must not be empty".to_string(),
+            });
+        }
+        let state = self.active_state()?;
+        let queue = {
+            let guard = state
+                .video_queues
+                .lock()
+                .map_err(|_| FfiSyncError::Closed)?;
+            guard
+                .get(&peer_device_id)
+                .cloned()
+                .ok_or_else(|| FfiSyncError::Protocol {
+                    reason: format!("video stream not started for peer '{peer_device_id}'"),
+                })?
+        };
+        queue.push(VideoFrame {
+            codec: VIDEO_CODEC_H264,
+            flags,
+            rotation_deg,
+            width,
+            height,
+            pts_us,
+            payload,
+        })?;
+        Ok(())
+    }
+
+    /// Closes the active outgoing `0x03` video stream for `peer_device_id`.
+    pub fn stop_video_stream(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        let state = self.active_state()?;
+        let mut guard = state
+            .video_queues
+            .lock()
+            .map_err(|_| FfiSyncError::Closed)?;
+        if let Some(queue) = guard.remove(&peer_device_id) {
+            queue.close();
+        }
+        Ok(())
+    }
+
     /// Closes and removes a single connected peer session.
     pub fn disconnect_peer(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
         validate_non_empty("peer_device_id", &peer_device_id)?;
+        let _ = self.stop_video_stream(peer_device_id.clone());
         self.run_with_state(|state| async move {
             let mut guard = state.sessions.write().await;
             let session = guard
@@ -1179,6 +1463,7 @@ impl SyncDaemon {
             runtime: Mutex::new(Some(runtime)),
             node,
             sessions,
+            video_queues: Mutex::new(HashMap::new()),
             cb_tx: Mutex::new(Some(cb_tx)),
             cb_thread: Mutex::new(Some(cb_thread)),
             accept_task: Mutex::new(Some(accept_task)),
@@ -1285,6 +1570,12 @@ fn spawn_callback_dispatcher(
                     CallbackEvent::QuickActionResult { peer_id, result } => {
                         callback.on_quick_action_result(peer_id, result);
                     }
+                    CallbackEvent::MirrorControl { peer_id, control } => {
+                        callback.on_mirror_control(peer_id, control);
+                    }
+                    CallbackEvent::RemoteInput { peer_id, event } => {
+                        callback.on_remote_input(peer_id, event);
+                    }
                     CallbackEvent::Error(reason) => callback.on_error(reason),
                     CallbackEvent::Shutdown => {}
                 }));
@@ -1347,6 +1638,8 @@ mod tests {
         media_controls: Mutex<Vec<(String, FfiMediaControl)>>,
         quick_action_lists: Mutex<Vec<(String, Vec<FfiQuickActionItem>)>>,
         quick_action_results: Mutex<Vec<(String, FfiQuickActionResult)>>,
+        mirror_controls: Mutex<Vec<(String, FfiMirrorControl)>>,
+        remote_inputs: Mutex<Vec<(String, FfiRemoteInputEvent)>>,
         errors: Mutex<Vec<String>>,
         notify_count: AtomicUsize,
     }
@@ -1414,6 +1707,18 @@ mod tests {
         fn on_quick_action_result(&self, peer_id: String, result: FfiQuickActionResult) {
             if let Ok(mut guard) = self.events.quick_action_results.lock() {
                 guard.push((peer_id, result));
+            }
+        }
+
+        fn on_mirror_control(&self, peer_id: String, control: FfiMirrorControl) {
+            if let Ok(mut guard) = self.events.mirror_controls.lock() {
+                guard.push((peer_id, control));
+            }
+        }
+
+        fn on_remote_input(&self, peer_id: String, event: FfiRemoteInputEvent) {
+            if let Ok(mut guard) = self.events.remote_inputs.lock() {
+                guard.push((peer_id, event));
             }
         }
 
@@ -1722,5 +2027,89 @@ mod tests {
             .expect("connected_peers inside tokio")
             .is_empty());
         drop(daemon);
+    }
+
+    #[test]
+    fn mirror_control_and_video_stream_ffi_round_trip() {
+        let pc = SyncDaemon::new();
+        let pc_events = Arc::new(TestEvents::default());
+        let pc_addr = pc
+            .start_daemon(
+                "pc-mirror-ffi".to_string(),
+                "PCMirror".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::clone(&pc_events),
+                }),
+            )
+            .expect("start pc");
+
+        let phone = SyncDaemon::new();
+        let phone_events = Arc::new(TestEvents::default());
+        phone
+            .start_daemon(
+                "phone-mirror-ffi".to_string(),
+                "PhoneMirror".to_string(),
+                "127.0.0.1:0".to_string(),
+                Box::new(RecordingCallback {
+                    events: Arc::clone(&phone_events),
+                }),
+            )
+            .expect("start phone");
+
+        let _ = pc_addr;
+        let qr_json = pc
+            .generate_tofu_qr("127.0.0.1".to_string(), "842159".to_string())
+            .expect("generate_tofu_qr");
+        pc.open_pairing_window(30, "842159".to_string())
+            .expect("open pairing");
+        phone.pair_with_qr(qr_json).expect("pair");
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            pc_events
+                .peers
+                .lock()
+                .map(|p| p.iter().any(|info| info.device_id == "phone-mirror-ffi"))
+                .unwrap_or(false)
+        }));
+
+        pc.send_mirror_control(
+            "phone-mirror-ffi".to_string(),
+            FfiMirrorControl {
+                action: FfiMirrorAction::StartMirror,
+                max_width: 720,
+                target_fps: 60,
+                bitrate_bps: 6_000_000,
+            },
+        )
+        .expect("send_mirror_control");
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            phone_events
+                .mirror_controls
+                .lock()
+                .is_ok_and(|v| v.len() == 1)
+        }));
+
+        phone
+            .start_video_stream("pc-mirror-ffi".to_string())
+            .expect("start_video_stream");
+        phone
+            .push_video_frame(
+                "pc-mirror-ffi".to_string(),
+                sync_core::VIDEO_FLAG_CONFIG,
+                720,
+                1600,
+                0,
+                0,
+                vec![0, 0, 0, 1, 0x67, 0x42],
+            )
+            .expect("push_video_frame");
+        phone
+            .stop_video_stream("pc-mirror-ffi".to_string())
+            .expect("stop_video_stream");
+
+        phone.stop_daemon().expect("stop phone");
+        pc.stop_daemon().expect("stop pc");
     }
 }

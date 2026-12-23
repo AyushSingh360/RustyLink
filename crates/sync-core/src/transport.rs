@@ -11,8 +11,11 @@ use crate::pairing::{
     TofuQrPayload, TrustedPeers,
 };
 use crate::plugin::PluginRegistry;
+use crate::stream_video::{read_video_frame, run_video_sender, VideoSendQueue};
 use crate::transfer::{receive_file_stream, send_file_stream, FileResumeStore};
 use crate::{MAX_MEDIA_ARTWORK_BYTES, PROTOCOL_VERSION};
+use bytes::Bytes;
+use prost::Message;
 use quinn::{
     ClientConfig, Connection, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig,
 };
@@ -24,8 +27,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use sync_proto::v1::{
     envelope, ClipboardPayload, DeviceStatus, Envelope, FileAck, Handshake, MediaControl,
-    MediaState, Notification, NotificationReply, Ping, QuickActionList, QuickActionRequest,
-    QuickActionResult,
+    MediaState, MirrorControl, Notification, NotificationReply, Ping, QuickActionList,
+    QuickActionRequest, QuickActionResult, RemoteInputEvent, RemoteInputKind,
 };
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, warn};
@@ -168,6 +171,41 @@ impl PeerSession {
     ) -> Result<(), SyncError> {
         self.send_control(envelope::Payload::QuickActionResult(result))
             .await
+    }
+
+    /// Sends a [`MirrorControl`] command (`START_MIRROR`, `STOP_MIRROR`, `REQUEST_KEYFRAME`).
+    pub async fn send_mirror_control(&self, control: MirrorControl) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::MirrorControl(control))
+            .await
+    }
+
+    /// Sends a [`RemoteInputEvent`], routing high-frequency `TOUCH_MOVE` over QUIC
+    /// unreliable datagrams (`0x02` tag) with automatic fallback to control stream `0x01`.
+    pub async fn send_remote_input(&self, event: RemoteInputEvent) -> Result<(), SyncError> {
+        if event.kind == RemoteInputKind::TouchMove as i32 {
+            let encoded = event.encode_to_vec();
+            let mut dgram = Vec::with_capacity(1 + encoded.len());
+            dgram.push(0x02);
+            dgram.extend_from_slice(&encoded);
+            if self.connection.send_datagram(Bytes::from(dgram)).is_ok() {
+                return Ok(());
+            }
+        }
+        self.send_control(envelope::Payload::RemoteInput(event))
+            .await
+    }
+
+    /// Opens a unidirectional `0x03` QUIC video stream backed by a bounded [`VideoSendQueue`].
+    pub async fn start_video_stream(&self) -> Result<VideoSendQueue, SyncError> {
+        let send = self.connection.open_uni().await?;
+        let queue = VideoSendQueue::default();
+        let queue_task = queue.clone();
+        tokio::spawn(async move {
+            if let Err(err) = run_video_sender(send, queue_task).await {
+                debug!("video stream sender ended: {err}");
+            }
+        });
+        Ok(queue)
     }
 
     /// Gracefully closes the underlying QUIC connection.
@@ -667,6 +705,20 @@ fn spawn_session_loops(
                                     warn!("quick_action_result plugin error: {err}");
                                 }
                             }
+                            envelope::Payload::MirrorControl(ctrl) => {
+                                if let Err(err) =
+                                    ctrl_plugins.dispatch_mirror_control(&ctrl_peer, ctrl).await
+                                {
+                                    warn!("mirror_control plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::RemoteInput(event) => {
+                                if let Err(err) =
+                                    ctrl_plugins.dispatch_remote_input(&ctrl_peer, event).await
+                                {
+                                    warn!("remote_input plugin error: {err}");
+                                }
+                            }
                             _ => {
                                 debug!("ignoring non-control payload on control stream");
                             }
@@ -682,13 +734,16 @@ fn spawn_session_loops(
         }
     });
 
-    // Secondary stream loop (file transfer 0x02)
+    // Secondary bidirectional stream loop (file transfer 0x02)
+    let bi_conn = connection.clone();
+    let bi_peer = peer_device_id.clone();
+    let bi_plugins = plugins.clone();
     tokio::spawn(async move {
         loop {
-            match connection.accept_bi().await {
+            match bi_conn.accept_bi().await {
                 Ok((send, mut recv)) => {
-                    let peer_id = peer_device_id.clone();
-                    let plugins = plugins.clone();
+                    let peer_id = bi_peer.clone();
+                    let plugins = bi_plugins.clone();
                     let resume = Arc::clone(&resume_store);
                     tokio::spawn(async move {
                         match read_stream_type(&mut recv).await {
@@ -717,7 +772,75 @@ fn spawn_session_loops(
                     });
                 }
                 Err(err) => {
-                    debug!("connection stream acceptor ended for {peer_device_id}: {err}");
+                    debug!("connection stream acceptor ended for {bi_peer}: {err}");
+                    break;
+                }
+            }
+        }
+    });
+
+    // Unidirectional stream loop (video stream 0x03)
+    let uni_conn = connection.clone();
+    let uni_peer = peer_device_id.clone();
+    let uni_plugins = plugins.clone();
+    tokio::spawn(async move {
+        loop {
+            match uni_conn.accept_uni().await {
+                Ok(mut recv) => {
+                    let peer_id = uni_peer.clone();
+                    let plugins = uni_plugins.clone();
+                    tokio::spawn(async move {
+                        match read_stream_type(&mut recv).await {
+                            Ok(StreamType::Video) => loop {
+                                match read_video_frame(&mut recv).await {
+                                    Ok(Some(frame)) => {
+                                        if let Err(err) =
+                                            plugins.dispatch_video_frame(&peer_id, frame).await
+                                        {
+                                            warn!("video plugin error: {err}");
+                                        }
+                                    }
+                                    Ok(None) => break,
+                                    Err(err) => {
+                                        debug!("video stream read ended for {peer_id}: {err}");
+                                        break;
+                                    }
+                                }
+                            },
+                            Ok(other) => {
+                                debug!("ignoring uni stream type {other:?}");
+                            }
+                            Err(err) => {
+                                debug!("failed to read uni stream type: {err}");
+                            }
+                        }
+                    });
+                }
+                Err(err) => {
+                    debug!("uni stream acceptor ended for {uni_peer}: {err}");
+                    break;
+                }
+            }
+        }
+    });
+
+    // Unreliable datagram loop (high-frequency TOUCH_MOVE RemoteInputEvent)
+    tokio::spawn(async move {
+        loop {
+            match connection.read_datagram().await {
+                Ok(bytes) => {
+                    if bytes.first() == Some(&0x02) {
+                        if let Ok(event) = RemoteInputEvent::decode(&bytes[1..]) {
+                            if let Err(err) =
+                                plugins.dispatch_remote_input(&peer_device_id, event).await
+                            {
+                                warn!("datagram remote_input plugin error: {err}");
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    debug!("datagram reader ended for {peer_device_id}: {err}");
                     break;
                 }
             }
@@ -741,6 +864,9 @@ fn extract_peer_fingerprint(connection: &Connection) -> Result<String, SyncError
 fn shared_transport_config() -> Arc<TransportConfig> {
     let mut cfg = TransportConfig::default();
     cfg.max_concurrent_bidi_streams(256u32.into());
+    cfg.max_concurrent_uni_streams(32u32.into());
+    cfg.datagram_receive_buffer_size(Some(256 * 1024));
+    cfg.datagram_send_buffer_size(256 * 1024);
     cfg.keep_alive_interval(Some(Duration::from_secs(10)));
     Arc::new(cfg)
 }

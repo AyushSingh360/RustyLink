@@ -120,4 +120,41 @@ mod tests {
             qa_res
         );
     }
+
+    #[test]
+    fn round_trip_mirror_and_remote_input_envelopes() {
+        use super::v1::{MirrorAction, MirrorControl, RemoteInputEvent, RemoteInputKind};
+
+        let mirror = Envelope {
+            message_id: 200,
+            timestamp_ms: 1_700_000_000_200,
+            payload: Some(envelope::Payload::MirrorControl(MirrorControl {
+                action: MirrorAction::StartMirror as i32,
+                max_width: 720,
+                target_fps: 60,
+                bitrate_bps: 6_000_000,
+            })),
+        };
+        assert_eq!(
+            Envelope::decode(mirror.encode_to_vec().as_slice()).expect("decode mirror"),
+            mirror
+        );
+
+        let input = Envelope {
+            message_id: 201,
+            timestamp_ms: 1_700_000_000_201,
+            payload: Some(envelope::Payload::RemoteInput(RemoteInputEvent {
+                kind: RemoteInputKind::TouchMove as i32,
+                x: 0.42,
+                y: 0.73,
+                scroll_dy: 0.0,
+                pointer_id: 0,
+                text: String::new(),
+            })),
+        };
+        assert_eq!(
+            Envelope::decode(input.encode_to_vec().as_slice()).expect("decode input"),
+            input
+        );
+    }
 }

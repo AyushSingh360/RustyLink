@@ -795,3 +795,211 @@ async fn media_and_quick_actions_round_trip_and_artwork_limit() {
     phone.close();
     desktop.close();
 }
+
+#[tokio::test]
+async fn mirror_video_stream_and_remote_input_datagram_round_trip() {
+    use sync_core::{VideoFrame, VIDEO_CODEC_H264, VIDEO_FLAG_CONFIG, VIDEO_FLAG_KEYFRAME};
+    use sync_proto::v1::{MirrorAction, MirrorControl, RemoteInputEvent, RemoteInputKind};
+
+    struct MirrorTestPlugin {
+        ctrl_tx: mpsc::UnboundedSender<MirrorControl>,
+        video_tx: mpsc::UnboundedSender<VideoFrame>,
+        input_tx: mpsc::UnboundedSender<RemoteInputEvent>,
+    }
+
+    #[async_trait]
+    impl SyncPlugin for MirrorTestPlugin {
+        fn name(&self) -> &'static str {
+            "mirror-test"
+        }
+
+        async fn on_mirror_control(
+            &self,
+            _peer_id: &str,
+            control: MirrorControl,
+        ) -> Result<(), SyncError> {
+            let _ = self.ctrl_tx.send(control);
+            Ok(())
+        }
+
+        async fn on_video_frame(&self, _peer_id: &str, frame: VideoFrame) -> Result<(), SyncError> {
+            let _ = self.video_tx.send(frame);
+            Ok(())
+        }
+
+        async fn on_remote_input(
+            &self,
+            _peer_id: &str,
+            event: RemoteInputEvent,
+        ) -> Result<(), SyncError> {
+            let _ = self.input_tx.send(event);
+            Ok(())
+        }
+    }
+
+    let (d_ctrl_tx, _) = mpsc::unbounded_channel();
+    let (d_video_tx, mut d_video_rx) = mpsc::unbounded_channel();
+    let (d_input_tx, _) = mpsc::unbounded_channel();
+    let d_plugins = PluginRegistry::new();
+    d_plugins
+        .register(Arc::new(MirrorTestPlugin {
+            ctrl_tx: d_ctrl_tx,
+            video_tx: d_video_tx,
+            input_tx: d_input_tx,
+        }))
+        .await;
+
+    let (p_ctrl_tx, mut p_ctrl_rx) = mpsc::unbounded_channel();
+    let (p_video_tx, _) = mpsc::unbounded_channel();
+    let (p_input_tx, mut p_input_rx) = mpsc::unbounded_channel();
+    let p_plugins = PluginRegistry::new();
+    p_plugins
+        .register(Arc::new(MirrorTestPlugin {
+            ctrl_tx: p_ctrl_tx,
+            video_tx: p_video_tx,
+            input_tx: p_input_tx,
+        }))
+        .await;
+
+    let desktop_id = DeviceIdentity::generate("desktop-mirror", "DesktopMirror").expect("id");
+    let phone_id = DeviceIdentity::generate("phone-mirror", "PhoneMirror").expect("id");
+    let desktop = SyncNode::bind(
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+        desktop_id,
+        d_plugins,
+    )
+    .await
+    .expect("bind desktop");
+    let phone = SyncNode::bind(
+        SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0),
+        phone_id,
+        p_plugins,
+    )
+    .await
+    .expect("bind phone");
+
+    let pin = "739142";
+    let qr = desktop.generate_tofu_qr("127.0.0.1", pin).expect("qr");
+    desktop
+        .open_pairing_window(Duration::from_secs(30), pin)
+        .expect("open pairing");
+
+    let accept_fut = desktop.accept_session();
+    let connect_fut = phone.pair_and_connect(&qr);
+    let (desktop_sess, phone_sess) = tokio::join!(accept_fut, connect_fut);
+    let desktop_sess = desktop_sess.expect("desktop accept");
+    let phone_sess = phone_sess.expect("phone connect");
+
+    // 1. Desktop requests mirror start
+    desktop_sess
+        .send_mirror_control(MirrorControl {
+            action: MirrorAction::StartMirror as i32,
+            max_width: 720,
+            target_fps: 60,
+            bitrate_bps: 6_000_000,
+        })
+        .await
+        .expect("send mirror control");
+
+    let got_ctrl = tokio::time::timeout(Duration::from_secs(5), p_ctrl_rx.recv())
+        .await
+        .expect("ctrl timeout")
+        .expect("ctrl recv");
+    assert_eq!(got_ctrl.action, MirrorAction::StartMirror as i32);
+    assert_eq!(got_ctrl.max_width, 720);
+
+    // 2. Phone starts video stream and pushes SPS/PPS config + keyframe
+    let video_q = phone_sess
+        .start_video_stream()
+        .await
+        .expect("start video stream");
+    video_q
+        .push(VideoFrame {
+            codec: VIDEO_CODEC_H264,
+            flags: VIDEO_FLAG_CONFIG,
+            rotation_deg: 0,
+            width: 720,
+            height: 1600,
+            pts_us: 0,
+            payload: vec![0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1E],
+        })
+        .expect("push config");
+    video_q
+        .push(VideoFrame {
+            codec: VIDEO_CODEC_H264,
+            flags: VIDEO_FLAG_KEYFRAME,
+            rotation_deg: 90,
+            width: 1600,
+            height: 720,
+            pts_us: 16_666,
+            payload: vec![0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21],
+        })
+        .expect("push keyframe");
+
+    let f1 = tokio::time::timeout(Duration::from_secs(5), d_video_rx.recv())
+        .await
+        .expect("f1 timeout")
+        .expect("f1 recv");
+    assert_eq!(f1.flags, VIDEO_FLAG_CONFIG);
+    assert_eq!(f1.width, 720);
+
+    let f2 = tokio::time::timeout(Duration::from_secs(5), d_video_rx.recv())
+        .await
+        .expect("f2 timeout")
+        .expect("f2 recv");
+    assert_eq!(f2.flags, VIDEO_FLAG_KEYFRAME);
+    assert_eq!(f2.rotation_deg, 90);
+
+    // 3. Desktop sends reliable TouchDown, unreliable datagram TouchMove, and reliable TextCommit
+    desktop_sess
+        .send_remote_input(RemoteInputEvent {
+            kind: RemoteInputKind::TouchDown as i32,
+            x: 0.25,
+            y: 0.5,
+            scroll_dy: 0.0,
+            pointer_id: 0,
+            text: String::new(),
+        })
+        .await
+        .expect("send touch down");
+    desktop_sess
+        .send_remote_input(RemoteInputEvent {
+            kind: RemoteInputKind::TouchMove as i32,
+            x: 0.5,
+            y: 0.5,
+            scroll_dy: 0.0,
+            pointer_id: 0,
+            text: String::new(),
+        })
+        .await
+        .expect("send touch move");
+    desktop_sess
+        .send_remote_input(RemoteInputEvent {
+            kind: RemoteInputKind::TextCommit as i32,
+            x: 0.0,
+            y: 0.0,
+            scroll_dy: 0.0,
+            pointer_id: 0,
+            text: "hi".to_string(),
+        })
+        .await
+        .expect("send text commit");
+
+    let mut got_kinds = Vec::new();
+    for _ in 0..3 {
+        let ev = tokio::time::timeout(Duration::from_secs(5), p_input_rx.recv())
+            .await
+            .expect("input timeout")
+            .expect("input recv");
+        got_kinds.push(ev.kind);
+    }
+    assert!(got_kinds.contains(&(RemoteInputKind::TouchDown as i32)));
+    assert!(got_kinds.contains(&(RemoteInputKind::TouchMove as i32)));
+    assert!(got_kinds.contains(&(RemoteInputKind::TextCommit as i32)));
+
+    video_q.close();
+    phone_sess.close();
+    desktop_sess.close();
+    phone.close();
+    desktop.close();
+}

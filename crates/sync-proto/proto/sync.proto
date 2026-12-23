@@ -22,6 +22,8 @@ message Envelope {
     QuickActionList quick_action_list = 21;
     QuickActionRequest quick_action_request = 22;
     QuickActionResult quick_action_result = 23;
+    MirrorControl mirror_control = 24;
+    RemoteInputEvent remote_input = 25;
   }
 
   // Reserved for Tier 2/3 extensions (InputEvent, MediaState, FileBrowser, etc.).
@@ -182,6 +184,45 @@ message QuickActionResult {
   string request_id = 1;
   bool ok = 2;
   string message = 3;
+
+  reserved 50 to 99;
+}
+
+enum MirrorAction {
+  MIRROR_ACTION_UNSPECIFIED = 0;
+  START_MIRROR = 1;
+  STOP_MIRROR = 2;
+  REQUEST_KEYFRAME = 3;
+}
+
+message MirrorControl {
+  MirrorAction action = 1;
+  uint32 max_width = 2;
+  uint32 target_fps = 3;
+  uint32 bitrate_bps = 4;
+
+  reserved 50 to 99;
+}
+
+enum RemoteInputKind {
+  REMOTE_INPUT_KIND_UNSPECIFIED = 0;
+  TOUCH_DOWN = 1;
+  TOUCH_MOVE = 2;
+  TOUCH_UP = 3;
+  SCROLL = 4;
+  KEY_BACK = 5;
+  KEY_HOME = 6;
+  KEY_RECENTS = 7;
+  TEXT_COMMIT = 8;
+}
+
+message RemoteInputEvent {
+  RemoteInputKind kind = 1;
+  float x = 2;
+  float y = 3;
+  float scroll_dy = 4;
+  int32 pointer_id = 5;
+  string text = 6;
 
   reserved 50 to 99;
 }

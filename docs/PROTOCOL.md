@@ -16,7 +16,7 @@ Every QUIC connection multiplexes typed streams. Each stream begins with a 1-byt
 | :--- | :--- | :--- | :--- |
 | `0x01` | Bidirectional | **Control Stream** | Length-prefixed (`u32` big-endian) `rustylink.sync.v1.Envelope` |
 | `0x02` | Bidirectional | **File Transfer Stream** | Length-prefixed (`u32` big-endian) `Envelope` (`FileOffer`, `FileChunk`, `FileAck`) |
-| `0x03` | Unidirectional | **Video Stream (Tier 3 Reserved)** | Raw NAL unit frames (H.264/H.265) with 8-byte PTS header |
+| `0x03` | Unidirectional | **Video Stream (Tier 3)** | 20-byte big-endian binary header + raw H.264 Annex-B NAL payload (max 2 MB/frame) |
 | `0x04` | Unidirectional | **Audio Stream (Tier 3 Reserved)** | Opus frames with 8-byte PTS header |
 
 ### Control Stream (`0x01`)
@@ -28,6 +28,24 @@ Opened immediately after QUIC handshake completes. Carries:
 - `ClipboardPayload` (includes `source_device_id` and `sha256` for loop prevention)
 - `MediaState` / `MediaControl` (two-way playback metadata, per-app volumes, `artwork_jpeg` capped at 128 KB, and `AUTO_PAUSE_CALL` / `AUTO_RESUME_CALL` call triggers)
 - `QuickActionList` / `QuickActionRequest` / `QuickActionResult` (desktop-allowlisted quick-action IDs only; no arbitrary shell commands)
+- `MirrorControl` / `RemoteInputEvent` (screen mirroring start/stop/keyframe and reliable touch-down/up/key/text input)
+
+### Video Stream (`0x03`)
+Unidirectional QUIC stream opened by the mirroring sender. After the 1-byte `0x03` stream type header, each frame has a **20-byte big-endian binary header**:
+
+| Offset | Size | Type | Field |
+| :--- | :--- | :--- | :--- |
+| `0` | 1 | `u8` | `codec` (`1` = H.264 Annex-B) |
+| `1` | 1 | `u8` | `flags` bitmask (`0x01` = `CONFIG` SPS/PPS, `0x02` = `KEYFRAME`) |
+| `2` | 2 | `u16` | `rotation_deg` (`0`, `90`, `180`, `270`) |
+| `4` | 2 | `u16` | `width` |
+| `6` | 2 | `u16` | `height` |
+| `8` | 8 | `u64` | `pts_us` (presentation timestamp in microseconds) |
+| `16` | 4 | `u32` | `payload_len` (max `2,097,152` bytes / 2 MiB) |
+| `20` | `payload_len` | `bytes` | Raw Annex-B NAL unit bytes |
+
+### Unreliable Remote Input Datagrams (`0x02` Tag)
+High-frequency `RemoteInputKind::TOUCH_MOVE` events are sent as QUIC unreliable datagrams (`0x02` 1-byte tag followed by Protobuf-encoded `RemoteInputEvent`), falling back to Control Stream `0x01` if datagrams are disabled.
 
 ### File Transfer Stream (`0x02`)
 A dedicated stream is opened per file transfer to avoid head-of-line blocking on the control stream.
