@@ -1,18 +1,25 @@
 package dev.rustylink.android.ui
 
+import android.Manifest
 import android.app.Application
 import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.rustylink.android.RustyLinkApp
 import dev.rustylink.android.domain.ClipboardEntry
 import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
+import dev.rustylink.android.domain.MediaControlCommand
+import dev.rustylink.android.domain.MediaPlaybackState
 import dev.rustylink.android.domain.PeerDevice
+import dev.rustylink.android.domain.QuickActionItemModel
+import dev.rustylink.android.domain.QuickActionResultEvent
 import dev.rustylink.android.service.RustyLinkForegroundService
 import dev.rustylink.android.service.RustyLinkNotificationListener
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -25,18 +32,31 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class RustyTab {
+    HOME,
+    MEDIA,
+    ACTIONS,
+    FILES,
+}
+
 data class MainUiState(
     val daemonRunning: Boolean = false,
     val connectedPeer: PeerDevice? = null,
     val trustedPeer: PeerDevice? = null,
     val lastClipboard: ClipboardEntry? = null,
     val transfers: List<FileTransferRecord> = emptyList(),
+    val pcMediaState: MediaPlaybackState? = null,
+    val quickActions: List<QuickActionItemModel> = emptyList(),
+    val lastQuickActionResult: QuickActionResultEvent? = null,
+    val autoPauseOnCallEnabled: Boolean = false,
+    val phoneStatePermissionGranted: Boolean = false,
     val batteryPercent: Int = 0,
     val isCharging: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
     val notificationListenerEnabled: Boolean = false,
     val reducedTransparency: Boolean = false,
     val scannerOpen: Boolean = false,
+    val selectedTab: RustyTab = RustyTab.HOME,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,11 +65,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _reducedTransparency = MutableStateFlow(false)
     private val _scannerOpen = MutableStateFlow(false)
+    private val _selectedTab = MutableStateFlow(RustyTab.HOME)
     private val _batteryOptimizationIgnored = MutableStateFlow(checkBatteryOptimization())
     private val _notificationListenerEnabled = MutableStateFlow(checkNotificationListener())
+    private val _phoneStatePermissionGranted = MutableStateFlow(checkPhoneStatePermission())
+    private val _lastQuickActionResult = MutableStateFlow<QuickActionResultEvent?>(null)
 
     private val _effects = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val effects: SharedFlow<String> = _effects.asSharedFlow()
+
+    private val systemStateFlow = combine(
+        _reducedTransparency,
+        _scannerOpen,
+        _selectedTab,
+        _batteryOptimizationIgnored,
+        _notificationListenerEnabled,
+        _phoneStatePermissionGranted,
+        _lastQuickActionResult,
+    ) { values ->
+        SystemUiFlags(
+            reducedTransparency = values[0] as Boolean,
+            scannerOpen = values[1] as Boolean,
+            selectedTab = values[2] as RustyTab,
+            batteryOptimizationIgnored = values[3] as Boolean,
+            notificationListenerEnabled = values[4] as Boolean,
+            phoneStatePermissionGranted = values[5] as Boolean,
+            lastQuickActionResult = values[6] as QuickActionResultEvent?,
+        )
+    }
 
     val uiState: StateFlow<MainUiState> = combine(
         repo.daemonRunning,
@@ -57,22 +100,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.trustedPeer,
         repo.lastClipboard,
         repo.transfers,
-        _reducedTransparency,
-        _scannerOpen,
-        _batteryOptimizationIgnored,
-        _notificationListenerEnabled,
+        repo.pcMediaState,
+        repo.quickActions,
+        repo.autoPauseOnCallEnabled,
+        systemStateFlow,
     ) { values ->
-        @Suppress("UNCHECKED_CAST")
         val daemonRunning = values[0] as Boolean
         val connectedPeer = values[1] as PeerDevice?
         val trustedPeer = values[2] as PeerDevice?
         val lastClipboard = values[3] as ClipboardEntry?
         @Suppress("UNCHECKED_CAST")
         val transfers = values[4] as List<FileTransferRecord>
-        val reducedTransparency = values[5] as Boolean
-        val scannerOpen = values[6] as Boolean
-        val batteryOpt = values[7] as Boolean
-        val notifListener = values[8] as Boolean
+        val pcMediaState = values[5] as MediaPlaybackState?
+        @Suppress("UNCHECKED_CAST")
+        val quickActions = values[6] as List<QuickActionItemModel>
+        val autoPauseOnCall = values[7] as Boolean
+        val sys = values[8] as SystemUiFlags
 
         val bm = app.getSystemService(BatteryManager::class.java)
         val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
@@ -84,12 +127,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trustedPeer = trustedPeer,
             lastClipboard = lastClipboard,
             transfers = transfers,
+            pcMediaState = pcMediaState,
+            quickActions = quickActions,
+            lastQuickActionResult = sys.lastQuickActionResult,
+            autoPauseOnCallEnabled = autoPauseOnCall,
+            phoneStatePermissionGranted = sys.phoneStatePermissionGranted,
             batteryPercent = batteryPct,
             isCharging = charging,
-            batteryOptimizationIgnored = batteryOpt,
-            notificationListenerEnabled = notifListener,
-            reducedTransparency = reducedTransparency,
-            scannerOpen = scannerOpen,
+            batteryOptimizationIgnored = sys.batteryOptimizationIgnored,
+            notificationListenerEnabled = sys.notificationListenerEnabled,
+            reducedTransparency = sys.reducedTransparency,
+            scannerOpen = sys.scannerOpen,
+            selectedTab = sys.selectedTab,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -101,11 +150,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repo.errors.collect { err -> _effects.emit(err) }
         }
+        viewModelScope.launch {
+            repo.quickActionResults.collect { result ->
+                _lastQuickActionResult.value = result
+                val label = if (result.ok) {
+                    result.message.ifBlank { "Quick action succeeded" }
+                } else {
+                    result.message.ifBlank { "Quick action failed" }
+                }
+                _effects.emit(label)
+            }
+        }
     }
 
     fun refreshSystemPermissions() {
         _batteryOptimizationIgnored.value = checkBatteryOptimization()
         _notificationListenerEnabled.value = checkNotificationListener()
+        _phoneStatePermissionGranted.value = checkPhoneStatePermission()
+    }
+
+    fun selectTab(tab: RustyTab) {
+        _selectedTab.value = tab
     }
 
     fun startForegroundDaemon() {
@@ -126,6 +191,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleReducedTransparency() {
         _reducedTransparency.value = !_reducedTransparency.value
+    }
+
+    fun setAutoPauseOnCall(enabled: Boolean) {
+        repo.setAutoPauseOnCallEnabled(enabled)
+        _phoneStatePermissionGranted.value = checkPhoneStatePermission()
+        RustyLinkForegroundService.refreshCallListener(app)
     }
 
     fun pairWithQrJson(qrJson: String) {
@@ -186,6 +257,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun sendMediaControl(control: MediaControlCommand) {
+        viewModelScope.launch {
+            repo.sendMediaControl(control).onFailure { err ->
+                _effects.emit(err.message ?: "Media control failed")
+            }
+        }
+    }
+
+    fun sendQuickAction(actionId: String, intValue: Int? = null) {
+        viewModelScope.launch {
+            repo.sendQuickAction(actionId, intValue).onFailure { err ->
+                _effects.emit(err.message ?: "Quick action failed")
+            }
+        }
+    }
+
     private fun checkBatteryOptimization(): Boolean {
         val pm = app.getSystemService(PowerManager::class.java) ?: return false
         return pm.isIgnoringBatteryOptimizations(app.packageName)
@@ -197,4 +284,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val expected = ComponentName(app, RustyLinkNotificationListener::class.java).flattenToString()
         return flat.split(':').any { it.equals(expected, ignoreCase = true) }
     }
+
+    private fun checkPhoneStatePermission(): Boolean =
+        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private data class SystemUiFlags(
+        val reducedTransparency: Boolean,
+        val scannerOpen: Boolean,
+        val selectedTab: RustyTab,
+        val batteryOptimizationIgnored: Boolean,
+        val notificationListenerEnabled: Boolean,
+        val phoneStatePermissionGranted: Boolean,
+        val lastQuickActionResult: QuickActionResultEvent?,
+    )
 }
