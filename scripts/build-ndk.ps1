@@ -44,25 +44,29 @@ function Assert-Tool {
 
 function Resolve-AndroidNdk {
     $candidates = @(
-        $env:ANDROID_NDK_HOME,
-        $env:NDK_HOME
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+        @($env:ANDROID_NDK_HOME, $env:NDK_HOME) |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    )
 
     if ($candidates.Count -gt 0) {
         return $candidates[0]
     }
 
     $sdkRoots = @(
-        $env:ANDROID_HOME,
-        $env:ANDROID_SDK_ROOT,
-        (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
-    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+        @(
+            $env:ANDROID_HOME,
+            $env:ANDROID_SDK_ROOT,
+            (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    )
 
     foreach ($sdk in $sdkRoots) {
         $ndkRoot = Join-Path $sdk 'ndk'
         if (Test-Path -LiteralPath $ndkRoot) {
-            $versions = Get-ChildItem -LiteralPath $ndkRoot -Directory |
-                Sort-Object Name -Descending
+            $versions = @(
+                Get-ChildItem -LiteralPath $ndkRoot -Directory -ErrorAction SilentlyContinue |
+                    Sort-Object Name -Descending
+            )
             foreach ($dir in $versions) {
                 $sourceProps = Join-Path $dir.FullName 'source.properties'
                 if (Test-Path -LiteralPath $sourceProps) {
@@ -90,17 +94,17 @@ $null = Assert-Tool -Name 'cargo' -InstallHint 'Install Rust toolchain via rustu
 $null = Assert-Tool -Name 'cargo-ndk' -InstallHint 'Install via: cargo install cargo-ndk'
 $uniffiBindgen = Assert-Tool -Name 'uniffi-bindgen' -InstallHint 'Install via: cargo install uniffi_bindgen --version 0.33.0 (or uniffi --features cli).'
 
-if (-not $env:ANDROID_NDK_HOME) {
+if (-not $env:ANDROID_NDK_HOME -or -not (Test-Path -LiteralPath $env:ANDROID_NDK_HOME)) {
     $discoveredNdk = Resolve-AndroidNdk
     if (-not $discoveredNdk) {
-        throw 'Android NDK not found. Set ANDROID_NDK_HOME (or install NDK via Android Studio SDK Manager).'
+        throw "Android NDK not found. Set ANDROID_NDK_HOME or install the NDK under `$env:ANDROID_HOME\ndk or `$env:LOCALAPPDATA\Android\Sdk\ndk via Android Studio SDK Manager."
     }
     $env:ANDROID_NDK_HOME = $discoveredNdk
 }
 Write-Host "Using ANDROID_NDK_HOME=$env:ANDROID_NDK_HOME"
 
 # Idempotently ensure Android Rust targets are installed.
-$installedTargets = (& rustup target list --installed)
+$installedTargets = @(& rustup target list --installed)
 if ($LASTEXITCODE -ne 0) {
     throw "rustup target list --installed failed with exit code $LASTEXITCODE"
 }
