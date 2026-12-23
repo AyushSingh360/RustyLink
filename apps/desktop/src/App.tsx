@@ -2,19 +2,27 @@ import { useCallback, useEffect, useState } from "react";
 import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DeviceHud } from "./components/DeviceHud";
 import { FileDropZone } from "./components/FileDropZone";
+import { MediaCard } from "./components/MediaCard";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { QrPairingModal } from "./components/QrPairingModal";
+import { QuickActionsPanel } from "./components/QuickActionsPanel";
 import { Titlebar } from "./components/Titlebar";
 import {
   cancelFileTransferIpc,
   closePairingWindow,
+  controlPcMediaIpc,
   disconnectPeerIpc,
   getDaemonSnapshot,
+  getPcMediaStateIpc,
+  getQuickActionsIpc,
   openPairingWindow,
   pickFilesNative,
+  runQuickActionLocalIpc,
+  saveCustomActionsIpc,
   sendClipboardTextIpc,
   sendFileIpc,
   sendNotificationReplyIpc,
+  sendPhoneMediaControlIpc,
   setSyncPausedIpc,
   subscribeToNativeFileDrop,
   subscribeToSyncEvents,
@@ -28,9 +36,13 @@ import {
 } from "./lib/tauriWindow";
 import type {
   ClipboardState,
+  CustomQuickAction,
   DeviceHudState,
   FileTransferItem,
+  MediaStatePayload,
   PairingQrResponse,
+  QuickActionResultEvent,
+  QuickActionsConfigSnapshot,
   SyncNotification,
 } from "./types/sync";
 
@@ -90,6 +102,12 @@ export function App() {
     lastEventNote: "arboard watcher active",
   });
   const [transfers, setTransfers] = useState<FileTransferItem[]>([]);
+  const [phoneMedia, setPhoneMedia] = useState<MediaStatePayload | null>(null);
+  const [pcMedia, setPcMedia] = useState<MediaStatePayload | null>(null);
+  const [quickActionsConfig, setQuickActionsConfig] =
+    useState<QuickActionsConfigSnapshot | null>(null);
+  const [lastQuickActionResult, setLastQuickActionResult] =
+    useState<QuickActionResultEvent | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -134,6 +152,12 @@ export function App() {
   useEffect(() => {
     void queryIsMaximized().then(setIsMaximized);
     void refreshSnapshot();
+    void getPcMediaStateIpc().then((m) => {
+      if (m) setPcMedia(m);
+    });
+    void getQuickActionsIpc().then((cfg) => {
+      if (cfg) setQuickActionsConfig(cfg);
+    });
   }, [refreshSnapshot]);
 
   const handleQueueFiles = useCallback(
@@ -235,6 +259,15 @@ export function App() {
         setQrModalOpen(false);
         setQrResponse(null);
         void refreshSnapshot();
+      },
+      onPhoneMediaState: (media) => {
+        setPhoneMedia(media);
+      },
+      onPcMediaState: (media) => {
+        setPcMedia(media);
+      },
+      onQuickActionResult: (res) => {
+        setLastQuickActionResult(res);
       },
     })
       .then((unlisten) => {
@@ -364,6 +397,54 @@ export function App() {
     }
   };
 
+  const handleControlPhoneMedia = async (action: number, opts?: { seekMs?: number }) => {
+    try {
+      await sendPhoneMediaControlIpc({
+        action,
+        peerId: device.deviceId || undefined,
+        seekMs: opts?.seekMs,
+      });
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
+  const handleControlPcMedia = async (
+    action: number,
+    opts?: { seekMs?: number; appId?: string; volume0To100?: number; muted?: boolean }
+  ) => {
+    try {
+      const updated = await controlPcMediaIpc({
+        action,
+        seekMs: opts?.seekMs,
+        appId: opts?.appId,
+        volume0To100: opts?.volume0To100,
+        muted: opts?.muted,
+      });
+      if (updated) setPcMedia(updated);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
+  const handleRunQuickAction = async (actionId: string, intValue?: number) => {
+    try {
+      const res = await runQuickActionLocalIpc(actionId, intValue);
+      if (res) setLastQuickActionResult(res);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
+  const handleSaveCustomActions = async (actions: CustomQuickAction[]) => {
+    try {
+      const updated = await saveCustomActionsIpc(actions);
+      if (updated) setQuickActionsConfig(updated);
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  };
+
   return (
     <div className="glass-shell flex h-full w-full flex-col">
       {/* Subtle SVG fractal noise overlay preventing gradient banding */}
@@ -402,12 +483,22 @@ export function App() {
           onOpenQrModal={() => void handleOpenQrModal()}
         />
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 lg:grid-cols-[1.15fr_1fr]">
-          <NotificationsPanel
-            notifications={notifications}
-            onSendReply={(id, text) => void handleSendReply(id, text)}
-            onDismiss={handleDismissNotification}
-          />
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 overflow-y-auto glass-scroll lg:grid-cols-[1.15fr_1fr]">
+          <div className="flex min-h-0 flex-col gap-3.5">
+            <NotificationsPanel
+              notifications={notifications}
+              onSendReply={(id, text) => void handleSendReply(id, text)}
+              onDismiss={handleDismissNotification}
+            />
+
+            <MediaCard
+              connected={device.connected}
+              phoneMedia={phoneMedia}
+              pcMedia={pcMedia}
+              onControlPhone={(action, opts) => void handleControlPhoneMedia(action, opts)}
+              onControlPc={(action, opts) => void handleControlPcMedia(action, opts)}
+            />
+          </div>
 
           <div className="flex min-h-0 flex-col gap-3.5">
             <ClipboardPanel
@@ -415,6 +506,13 @@ export function App() {
               connected={device.connected}
               paused={device.paused}
               onSendText={(text) => void handleSendClipboardText(text)}
+            />
+
+            <QuickActionsPanel
+              config={quickActionsConfig}
+              lastResult={lastQuickActionResult}
+              onRunAction={(id, val) => void handleRunQuickAction(id, val)}
+              onSaveCustomActions={handleSaveCustomActions}
             />
 
             <FileDropZone
