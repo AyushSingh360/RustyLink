@@ -12,7 +12,11 @@ use sync_core::{
     CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry, SyncError, SyncNode,
     SyncPlugin, TofuQrPayload,
 };
-use sync_proto::v1::{ClipboardPayload, DeviceStatus, FileAck, Notification, NotificationReply};
+use sync_proto::v1::{
+    AppVolume, ClipboardPayload, DeviceStatus, FileAck, MediaAction, MediaControl, MediaState,
+    Notification, NotificationReply, QuickActionItem, QuickActionList, QuickActionRequest,
+    QuickActionResult,
+};
 use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle as TokioJoinHandle;
@@ -273,6 +277,224 @@ impl From<FileAck> for FfiFileAck {
     }
 }
 
+/// Per-application audio session volume on desktop (`AppVolume`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAppVolume {
+    pub app_id: String,
+    pub display_name: String,
+    pub volume_0_to_100: u32,
+    pub muted: bool,
+}
+
+impl From<AppVolume> for FfiAppVolume {
+    fn from(v: AppVolume) -> Self {
+        Self {
+            app_id: v.app_id,
+            display_name: v.display_name,
+            volume_0_to_100: v.volume_0_to_100,
+            muted: v.muted,
+        }
+    }
+}
+
+impl From<FfiAppVolume> for AppVolume {
+    fn from(v: FfiAppVolume) -> Self {
+        Self {
+            app_id: v.app_id,
+            display_name: v.display_name,
+            volume_0_to_100: v.volume_0_to_100,
+            muted: v.muted,
+        }
+    }
+}
+
+/// Media playback state and optional album artwork (capped at 128 KB).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMediaState {
+    pub source_app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub is_playing: bool,
+    pub artwork_jpeg: Vec<u8>,
+    pub app_volumes: Vec<FfiAppVolume>,
+}
+
+impl From<MediaState> for FfiMediaState {
+    fn from(m: MediaState) -> Self {
+        Self {
+            source_app: m.source_app,
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            position_ms: m.position_ms,
+            duration_ms: m.duration_ms,
+            is_playing: m.is_playing,
+            artwork_jpeg: m.artwork_jpeg,
+            app_volumes: m.app_volumes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<FfiMediaState> for MediaState {
+    fn from(m: FfiMediaState) -> Self {
+        Self {
+            source_app: m.source_app,
+            title: m.title,
+            artist: m.artist,
+            album: m.album,
+            position_ms: m.position_ms,
+            duration_ms: m.duration_ms,
+            is_playing: m.is_playing,
+            artwork_jpeg: m.artwork_jpeg,
+            app_volumes: m.app_volumes.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Media control action (`MediaAction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiMediaAction {
+    Unspecified,
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    Seek,
+    SetAppVolume,
+    AutoPauseCall,
+    AutoResumeCall,
+}
+
+impl From<MediaAction> for FfiMediaAction {
+    fn from(a: MediaAction) -> Self {
+        match a {
+            MediaAction::Unspecified => Self::Unspecified,
+            MediaAction::Play => Self::Play,
+            MediaAction::Pause => Self::Pause,
+            MediaAction::Toggle => Self::Toggle,
+            MediaAction::Next => Self::Next,
+            MediaAction::Previous => Self::Previous,
+            MediaAction::Seek => Self::Seek,
+            MediaAction::SetAppVolume => Self::SetAppVolume,
+            MediaAction::AutoPauseCall => Self::AutoPauseCall,
+            MediaAction::AutoResumeCall => Self::AutoResumeCall,
+        }
+    }
+}
+
+impl From<FfiMediaAction> for MediaAction {
+    fn from(a: FfiMediaAction) -> Self {
+        match a {
+            FfiMediaAction::Unspecified => Self::Unspecified,
+            FfiMediaAction::Play => Self::Play,
+            FfiMediaAction::Pause => Self::Pause,
+            FfiMediaAction::Toggle => Self::Toggle,
+            FfiMediaAction::Next => Self::Next,
+            FfiMediaAction::Previous => Self::Previous,
+            FfiMediaAction::Seek => Self::Seek,
+            FfiMediaAction::SetAppVolume => Self::SetAppVolume,
+            FfiMediaAction::AutoPauseCall => Self::AutoPauseCall,
+            FfiMediaAction::AutoResumeCall => Self::AutoResumeCall,
+        }
+    }
+}
+
+/// Media control command (`MediaControl`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiMediaControl {
+    pub action: FfiMediaAction,
+    pub seek_ms: u64,
+    pub app_id: String,
+    pub volume_0_to_100: u32,
+    pub muted: bool,
+}
+
+impl From<MediaControl> for FfiMediaControl {
+    fn from(c: MediaControl) -> Self {
+        let action = MediaAction::try_from(c.action).unwrap_or(MediaAction::Unspecified);
+        Self {
+            action: action.into(),
+            seek_ms: c.seek_ms,
+            app_id: c.app_id,
+            volume_0_to_100: c.volume_0_to_100,
+            muted: c.muted,
+        }
+    }
+}
+
+impl From<FfiMediaControl> for MediaControl {
+    fn from(c: FfiMediaControl) -> Self {
+        let action: MediaAction = c.action.into();
+        Self {
+            action: action as i32,
+            seek_ms: c.seek_ms,
+            app_id: c.app_id,
+            volume_0_to_100: c.volume_0_to_100,
+            muted: c.muted,
+        }
+    }
+}
+
+/// Allowlisted desktop quick-action tile descriptor (`QuickActionItem`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiQuickActionItem {
+    pub action_id: String,
+    pub label: String,
+    pub icon: String,
+    pub requires_confirm: bool,
+}
+
+impl From<QuickActionItem> for FfiQuickActionItem {
+    fn from(item: QuickActionItem) -> Self {
+        Self {
+            action_id: item.action_id,
+            label: item.label,
+            icon: item.icon,
+            requires_confirm: item.requires_confirm,
+        }
+    }
+}
+
+/// Quick-action execution request (`QuickActionRequest`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiQuickActionRequest {
+    pub request_id: String,
+    pub action_id: String,
+    pub int_value: Option<u32>,
+}
+
+impl From<FfiQuickActionRequest> for QuickActionRequest {
+    fn from(req: FfiQuickActionRequest) -> Self {
+        Self {
+            request_id: req.request_id,
+            action_id: req.action_id,
+            int_value: req.int_value,
+        }
+    }
+}
+
+/// Quick-action execution result (`QuickActionResult`).
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiQuickActionResult {
+    pub request_id: String,
+    pub ok: bool,
+    pub message: String,
+}
+
+impl From<QuickActionResult> for FfiQuickActionResult {
+    fn from(res: QuickActionResult) -> Self {
+        Self {
+            request_id: res.request_id,
+            ok: res.ok,
+            message: res.message,
+        }
+    }
+}
+
 /// Foreign callback listener invoked in FIFO order on incoming RustyLink events.
 #[uniffi::export(callback_interface)]
 pub trait SyncEventCallback: Send + Sync {
@@ -293,6 +515,18 @@ pub trait SyncEventCallback: Send + Sync {
 
     /// Invoked when an incoming file transfer completes and passes SHA-256 verification.
     fn on_file_received(&self, peer_id: String, file: FfiReceivedFile);
+
+    /// Invoked when a remote peer publishes its current media playback state.
+    fn on_media_state(&self, peer_id: String, state: FfiMediaState);
+
+    /// Invoked when a remote peer sends a media control command.
+    fn on_media_control(&self, peer_id: String, control: FfiMediaControl);
+
+    /// Invoked when the desktop advertises its allowlisted quick-action tiles.
+    fn on_quick_action_list(&self, peer_id: String, actions: Vec<FfiQuickActionItem>);
+
+    /// Invoked when the desktop reports the result of a quick-action request.
+    fn on_quick_action_result(&self, peer_id: String, result: FfiQuickActionResult);
 
     /// Invoked when a background daemon task encounters a non-fatal transport/accept error.
     fn on_error(&self, reason: String);
@@ -319,6 +553,22 @@ enum CallbackEvent {
     FileReceived {
         peer_id: String,
         file: FfiReceivedFile,
+    },
+    MediaState {
+        peer_id: String,
+        state: FfiMediaState,
+    },
+    MediaControl {
+        peer_id: String,
+        control: FfiMediaControl,
+    },
+    QuickActionList {
+        peer_id: String,
+        actions: Vec<FfiQuickActionItem>,
+    },
+    QuickActionResult {
+        peer_id: String,
+        result: FfiQuickActionResult,
     },
     Error(String),
     Shutdown,
@@ -386,6 +636,50 @@ impl SyncPlugin for FfiBridgePlugin {
         let _ = self.cb_tx.send(CallbackEvent::FileReceived {
             peer_id: peer_id.to_string(),
             file: transfer.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_media_state(&self, peer_id: &str, state: MediaState) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::MediaState {
+            peer_id: peer_id.to_string(),
+            state: state.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_media_control(
+        &self,
+        peer_id: &str,
+        control: MediaControl,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::MediaControl {
+            peer_id: peer_id.to_string(),
+            control: control.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_quick_action_list(
+        &self,
+        peer_id: &str,
+        list: QuickActionList,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::QuickActionList {
+            peer_id: peer_id.to_string(),
+            actions: list.actions.into_iter().map(Into::into).collect(),
+        });
+        Ok(())
+    }
+
+    async fn on_quick_action_result(
+        &self,
+        peer_id: &str,
+        result: QuickActionResult,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::QuickActionResult {
+            peer_id: peer_id.to_string(),
+            result: result.into(),
         });
         Ok(())
     }
@@ -745,6 +1039,45 @@ impl SyncDaemon {
         })
     }
 
+    /// Publishes the phone's current media playback metadata to the peer.
+    pub fn send_media_state(
+        &self,
+        peer_device_id: String,
+        state: FfiMediaState,
+    ) -> Result<(), FfiSyncError> {
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_media_state(state.into()).await?;
+            Ok(())
+        })
+    }
+
+    /// Sends a media control command (including `AutoPauseCall` / `AutoResumeCall`) to the peer.
+    pub fn send_media_control(
+        &self,
+        peer_device_id: String,
+        control: FfiMediaControl,
+    ) -> Result<(), FfiSyncError> {
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_media_control(control.into()).await?;
+            Ok(())
+        })
+    }
+
+    /// Requests execution of an allowlisted desktop quick-action tile.
+    pub fn send_quick_action_request(
+        &self,
+        peer_device_id: String,
+        request: FfiQuickActionRequest,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("request.request_id", &request.request_id)?;
+        validate_non_empty("request.action_id", &request.action_id)?;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            session.send_quick_action_request(request.into()).await?;
+            Ok(())
+        })
+    }
+
     /// Closes and removes a single connected peer session.
     pub fn disconnect_peer(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
         validate_non_empty("peer_device_id", &peer_device_id)?;
@@ -940,6 +1273,18 @@ fn spawn_callback_dispatcher(
                     CallbackEvent::FileReceived { peer_id, file } => {
                         callback.on_file_received(peer_id, file);
                     }
+                    CallbackEvent::MediaState { peer_id, state } => {
+                        callback.on_media_state(peer_id, state);
+                    }
+                    CallbackEvent::MediaControl { peer_id, control } => {
+                        callback.on_media_control(peer_id, control);
+                    }
+                    CallbackEvent::QuickActionList { peer_id, actions } => {
+                        callback.on_quick_action_list(peer_id, actions);
+                    }
+                    CallbackEvent::QuickActionResult { peer_id, result } => {
+                        callback.on_quick_action_result(peer_id, result);
+                    }
                     CallbackEvent::Error(reason) => callback.on_error(reason),
                     CallbackEvent::Shutdown => {}
                 }));
@@ -998,6 +1343,10 @@ mod tests {
         clipboards: Mutex<Vec<(String, FfiClipboardPayload)>>,
         statuses: Mutex<Vec<(String, FfiDeviceStatus)>>,
         files: Mutex<Vec<(String, FfiReceivedFile)>>,
+        media_states: Mutex<Vec<(String, FfiMediaState)>>,
+        media_controls: Mutex<Vec<(String, FfiMediaControl)>>,
+        quick_action_lists: Mutex<Vec<(String, Vec<FfiQuickActionItem>)>>,
+        quick_action_results: Mutex<Vec<(String, FfiQuickActionResult)>>,
         errors: Mutex<Vec<String>>,
         notify_count: AtomicUsize,
     }
@@ -1041,6 +1390,30 @@ mod tests {
         fn on_file_received(&self, peer_id: String, file: FfiReceivedFile) {
             if let Ok(mut guard) = self.events.files.lock() {
                 guard.push((peer_id, file));
+            }
+        }
+
+        fn on_media_state(&self, peer_id: String, state: FfiMediaState) {
+            if let Ok(mut guard) = self.events.media_states.lock() {
+                guard.push((peer_id, state));
+            }
+        }
+
+        fn on_media_control(&self, peer_id: String, control: FfiMediaControl) {
+            if let Ok(mut guard) = self.events.media_controls.lock() {
+                guard.push((peer_id, control));
+            }
+        }
+
+        fn on_quick_action_list(&self, peer_id: String, actions: Vec<FfiQuickActionItem>) {
+            if let Ok(mut guard) = self.events.quick_action_lists.lock() {
+                guard.push((peer_id, actions));
+            }
+        }
+
+        fn on_quick_action_result(&self, peer_id: String, result: FfiQuickActionResult) {
+            if let Ok(mut guard) = self.events.quick_action_results.lock() {
+                guard.push((peer_id, result));
             }
         }
 
