@@ -124,6 +124,12 @@ pub fn run() {
             daemon::cancel_file_transfer,
             daemon::set_sync_paused,
             daemon::disconnect_peer,
+            daemon::send_phone_media_control,
+            daemon::control_pc_media,
+            daemon::get_pc_media_state,
+            daemon::get_quick_actions,
+            daemon::save_custom_actions,
+            daemon::run_quick_action_local,
         ])
         .run(tauri::generate_context!())
     {
