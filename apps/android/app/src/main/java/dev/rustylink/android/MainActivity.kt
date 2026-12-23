@@ -6,18 +6,30 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -26,14 +38,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rustylink.android.ui.MainViewModel
+import dev.rustylink.android.ui.RustyTab
+import dev.rustylink.android.ui.screens.ActionsScreen
 import dev.rustylink.android.ui.screens.DashboardScreen
+import dev.rustylink.android.ui.screens.FilesScreen
+import dev.rustylink.android.ui.screens.MediaScreen
 import dev.rustylink.android.ui.screens.QrScannerScreen
+import dev.rustylink.android.ui.theme.FloatingGlassNavBar
 import dev.rustylink.android.ui.theme.GlassBackdrop
+import dev.rustylink.android.ui.theme.GlassNavItem
 import dev.rustylink.android.ui.theme.RustyLinkTheme
 
 class MainActivity : ComponentActivity() {
@@ -45,6 +65,13 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
         hasCameraPermission = granted
+    }
+
+    private val phoneStatePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        viewModel.refreshSystemPermissions()
+        viewModel.setAutoPauseOnCall(granted)
     }
 
     private val filePickerLauncher = registerForActivityResult(
@@ -62,7 +89,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
 
         hasCameraPermission = ContextCompat.checkSelfPermission(
@@ -83,43 +113,109 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val navItems = remember {
+                listOf(
+                    GlassNavItem(RustyTab.HOME, "Home", Icons.Default.Home),
+                    GlassNavItem(RustyTab.MEDIA, "Media", Icons.Default.MusicNote),
+                    GlassNavItem(RustyTab.ACTIONS, "Actions", Icons.Default.Bolt),
+                    GlassNavItem(RustyTab.FILES, "Files", Icons.Default.Folder),
+                )
+            }
+
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val screenPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = statusTop + 12.dp,
+                bottom = navBottom + 96.dp,
+            )
+
             RustyLinkTheme {
                 GlassBackdrop(reducedTransparency = state.reducedTransparency) {
                     Scaffold(
                         containerColor = Color.Transparent,
-                        snackbarHost = { SnackbarHost(snackbarHostState) },
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .padding(innerPadding)
-                                .safeDrawingPadding(),
-                        ) {
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        snackbarHost = {
+                            SnackbarHost(
+                                hostState = snackbarHostState,
+                                modifier = Modifier.padding(bottom = navBottom + 84.dp),
+                            )
+                        },
+                    ) { _ ->
+                        Box(modifier = Modifier.fillMaxSize()) {
                             if (state.scannerOpen) {
-                                QrScannerScreen(
-                                    hasCameraPermission = hasCameraPermission,
-                                    reducedTransparency = state.reducedTransparency,
-                                    onRequestCameraPermission = {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    },
-                                    onQrScanned = viewModel::pairWithQrJson,
-                                    onClose = viewModel::closeScanner,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(top = statusTop, bottom = navBottom),
+                                ) {
+                                    QrScannerScreen(
+                                        hasCameraPermission = hasCameraPermission,
+                                        reducedTransparency = state.reducedTransparency,
+                                        onRequestCameraPermission = {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        },
+                                        onQrScanned = viewModel::pairWithQrJson,
+                                        onClose = viewModel::closeScanner,
+                                    )
+                                }
                             } else {
-                                DashboardScreen(
-                                    state = state,
-                                    onOpenScanner = viewModel::openScanner,
-                                    onStartDaemon = viewModel::startForegroundDaemon,
-                                    onStopDaemon = viewModel::stopForegroundDaemon,
-                                    onDisconnect = viewModel::disconnectPeer,
-                                    onToggleReducedTransparency = viewModel::toggleReducedTransparency,
-                                    onRequestBatteryExemption = { openBatteryOptimizationSettings() },
-                                    onOpenNotificationSettings = {
-                                        startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                    },
-                                    onSendClipboardText = viewModel::sendClipboardText,
-                                    onCopyCurrentSystemClipboard = { sendCurrentSystemClipboard() },
-                                    onApplyRemoteClipboard = { copyToSystemClipboard(it) },
-                                    onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                when (state.selectedTab) {
+                                    RustyTab.HOME -> DashboardScreen(
+                                        state = state,
+                                        contentPadding = screenPadding,
+                                        onOpenScanner = viewModel::openScanner,
+                                        onStartDaemon = viewModel::startForegroundDaemon,
+                                        onStopDaemon = viewModel::stopForegroundDaemon,
+                                        onDisconnect = viewModel::disconnectPeer,
+                                        onToggleReducedTransparency = viewModel::toggleReducedTransparency,
+                                        onRequestBatteryExemption = { openBatteryOptimizationSettings() },
+                                        onOpenNotificationSettings = {
+                                            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                        },
+                                        onToggleAutoPauseOnCall = { enabled ->
+                                            if (enabled &&
+                                                ContextCompat.checkSelfPermission(
+                                                    this@MainActivity,
+                                                    Manifest.permission.READ_PHONE_STATE,
+                                                ) != PackageManager.PERMISSION_GRANTED
+                                            ) {
+                                                phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+                                            } else {
+                                                viewModel.setAutoPauseOnCall(enabled)
+                                            }
+                                        },
+                                        onSendClipboardText = viewModel::sendClipboardText,
+                                        onCopyCurrentSystemClipboard = { sendCurrentSystemClipboard() },
+                                        onApplyRemoteClipboard = { copyToSystemClipboard(it) },
+                                    )
+
+                                    RustyTab.MEDIA -> MediaScreen(
+                                        state = state,
+                                        onSendMediaControl = viewModel::sendMediaControl,
+                                        contentPadding = screenPadding,
+                                    )
+
+                                    RustyTab.ACTIONS -> ActionsScreen(
+                                        state = state,
+                                        onSendQuickAction = viewModel::sendQuickAction,
+                                        contentPadding = screenPadding,
+                                    )
+
+                                    RustyTab.FILES -> FilesScreen(
+                                        state = state,
+                                        onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                        contentPadding = screenPadding,
+                                    )
+                                }
+
+                                FloatingGlassNavBar(
+                                    items = navItems,
+                                    selected = state.selectedTab,
+                                    reducedTransparency = state.reducedTransparency,
+                                    onSelect = viewModel::selectTab,
+                                    modifier = Modifier.align(Alignment.BottomCenter),
                                 )
                             }
                         }
@@ -185,6 +281,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (uri != null) {
                     viewModel.sendFileUris(listOf(uri))
+                    viewModel.selectTab(RustyTab.FILES)
                 } else {
                     val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
                     if (!sharedText.isNullOrBlank()) {
@@ -202,6 +299,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!uris.isNullOrEmpty()) {
                     viewModel.sendFileUris(uris)
+                    viewModel.selectTab(RustyTab.FILES)
                 }
             }
         }
