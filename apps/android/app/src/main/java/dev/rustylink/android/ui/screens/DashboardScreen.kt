@@ -11,13 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
@@ -329,7 +329,7 @@ fun DashboardScreen(
                             },
                             enabled = state.connectedPeer != null && clipboardDraft.isNotBlank(),
                         ) {
-                            Icon(Icons.Default.Send, contentDescription = "Send")
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
                         }
                     }
 
@@ -428,7 +428,11 @@ fun DashboardScreen(
                         )
                     }
                     Text(
-                        text = "${tx.totalBytes / 1024} KB · sha256:${tx.sha256.take(12)}...",
+                        text = if (tx.savedLocation != null) {
+                            "${tx.totalBytes / 1024} KB · Saved to ${tx.savedLocation}"
+                        } else {
+                            "${tx.totalBytes / 1024} KB · sha256:${tx.sha256.take(12)}..."
+                        },
                         color = RustyGlassTokens.InkMuted,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
