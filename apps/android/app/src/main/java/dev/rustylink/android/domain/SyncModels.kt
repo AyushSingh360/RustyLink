@@ -65,3 +65,83 @@ data class NotificationReplyEvent(
     val notificationId: String,
     val replyText: String,
 )
+
+data class AppVolumeInfo(
+    val appId: String,
+    val displayName: String,
+    val volume0To100: Int,
+    val muted: Boolean,
+)
+
+data class MediaPlaybackState(
+    val sourceApp: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val isPlaying: Boolean,
+    val artworkJpeg: ByteArray = ByteArray(0),
+    val appVolumes: List<AppVolumeInfo> = emptyList(),
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is MediaPlaybackState) return false
+        return sourceApp == other.sourceApp &&
+            title == other.title &&
+            artist == other.artist &&
+            album == other.album &&
+            positionMs == other.positionMs &&
+            durationMs == other.durationMs &&
+            isPlaying == other.isPlaying &&
+            artworkJpeg.contentEquals(other.artworkJpeg) &&
+            appVolumes == other.appVolumes
+    }
+
+    override fun hashCode(): Int {
+        var result = sourceApp.hashCode()
+        result = 31 * result + title.hashCode()
+        result = 31 * result + artist.hashCode()
+        result = 31 * result + album.hashCode()
+        result = 31 * result + positionMs.hashCode()
+        result = 31 * result + durationMs.hashCode()
+        result = 31 * result + isPlaying.hashCode()
+        result = 31 * result + artworkJpeg.contentHashCode()
+        result = 31 * result + appVolumes.hashCode()
+        return result
+    }
+}
+
+enum class MediaActionType {
+    UNSPECIFIED,
+    PLAY,
+    PAUSE,
+    TOGGLE,
+    NEXT,
+    PREVIOUS,
+    SEEK,
+    SET_APP_VOLUME,
+    AUTO_PAUSE_CALL,
+    AUTO_RESUME_CALL,
+}
+
+data class MediaControlCommand(
+    val action: MediaActionType,
+    val seekMs: Long = 0L,
+    val appId: String = "",
+    val volume0To100: Int = 0,
+    val muted: Boolean = false,
+)
+
+data class QuickActionItemModel(
+    val actionId: String,
+    val label: String,
+    val icon: String,
+    val requiresConfirm: Boolean,
+)
+
+data class QuickActionResultEvent(
+    val requestId: String,
+    val ok: Boolean,
+    val message: String,
+)
