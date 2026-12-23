@@ -54,6 +54,7 @@ export interface TransferProgressPayload {
   sha256: string;
   status: "transferring" | "paused" | "verifying" | "completed" | "failed" | "cancelled";
   direction: "send" | "receive";
+  saved_path?: string | null;
   error_message?: string | null;
 }
 
