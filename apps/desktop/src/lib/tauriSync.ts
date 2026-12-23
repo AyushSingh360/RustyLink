@@ -7,7 +7,15 @@ import {
   requestPermission,
   sendNotification,
 } from "@tauri-apps/plugin-notification";
-import type { DaemonSnapshot, PairingQrResponse, PeerConnectionEvent } from "../types/sync";
+import type {
+  CustomQuickAction,
+  DaemonSnapshot,
+  MediaStatePayload,
+  PairingQrResponse,
+  PeerConnectionEvent,
+  QuickActionResultEvent,
+  QuickActionsConfigSnapshot,
+} from "../types/sync";
 
 export const EVT_PEER_CONNECTION = "rustylink://peer-connection";
 export const EVT_DEVICE_STATUS = "rustylink://device-status";
@@ -16,6 +24,9 @@ export const EVT_CLIPBOARD = "rustylink://clipboard";
 export const EVT_TRANSFER_PROGRESS = "rustylink://transfer-progress";
 export const EVT_SYNC_PAUSED = "rustylink://sync-paused";
 export const EVT_PAIRING_COMPLETED = "rustylink://pairing-completed";
+export const EVT_PHONE_MEDIA_STATE = "rustylink://phone-media-state";
+export const EVT_PC_MEDIA_STATE = "rustylink://pc-media-state";
+export const EVT_QUICK_ACTION_RESULT = "rustylink://quick-action-result";
 
 export interface DeviceStatusEventPayload {
   peer_device_id: string;
@@ -123,6 +134,70 @@ export async function disconnectPeerIpc(peerId?: string): Promise<void> {
   await invoke("disconnect_peer", { peerId: peerId ?? null });
 }
 
+export async function sendPhoneMediaControlIpc(params: {
+  action: number;
+  peerId?: string;
+  seekMs?: number;
+  appId?: string;
+  volume0To100?: number;
+  muted?: boolean;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("send_phone_media_control", {
+    peerId: params.peerId ?? null,
+    action: params.action,
+    seekMs: params.seekMs ?? null,
+    appId: params.appId ?? null,
+    volume0To100: params.volume0To100 ?? null,
+    muted: params.muted ?? null,
+  });
+}
+
+export async function controlPcMediaIpc(params: {
+  action: number;
+  seekMs?: number;
+  appId?: string;
+  volume0To100?: number;
+  muted?: boolean;
+}): Promise<MediaStatePayload | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<MediaStatePayload>("control_pc_media", {
+    action: params.action,
+    seekMs: params.seekMs ?? null,
+    appId: params.appId ?? null,
+    volume0To100: params.volume0To100 ?? null,
+    muted: params.muted ?? null,
+  });
+}
+
+export async function getPcMediaStateIpc(): Promise<MediaStatePayload | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<MediaStatePayload>("get_pc_media_state");
+}
+
+export async function getQuickActionsIpc(): Promise<QuickActionsConfigSnapshot | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QuickActionsConfigSnapshot>("get_quick_actions");
+}
+
+export async function saveCustomActionsIpc(
+  actions: CustomQuickAction[]
+): Promise<QuickActionsConfigSnapshot | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QuickActionsConfigSnapshot>("save_custom_actions", { actions });
+}
+
+export async function runQuickActionLocalIpc(
+  actionId: string,
+  intValue?: number
+): Promise<QuickActionResultEvent | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<QuickActionResultEvent>("run_quick_action_local", {
+    actionId,
+    intValue: intValue ?? null,
+  });
+}
+
 export async function pickFilesNative(): Promise<string[]> {
   if (!isTauriRuntime()) return [];
   const selected = await openFileDialog({ multiple: true, directory: false });
@@ -154,6 +229,9 @@ export async function subscribeToSyncEvents(handlers: {
   onTransferProgress: (evt: TransferProgressPayload) => void;
   onSyncPaused: (paused: boolean) => void;
   onPairingCompleted: (evt: PeerConnectionEvent) => void;
+  onPhoneMediaState?: (evt: MediaStatePayload) => void;
+  onPcMediaState?: (evt: MediaStatePayload) => void;
+  onQuickActionResult?: (evt: QuickActionResultEvent) => void;
 }): Promise<UnlistenFn> {
   if (!isTauriRuntime()) {
     return () => {};
@@ -169,6 +247,13 @@ export async function subscribeToSyncEvents(handlers: {
     listen<boolean>(EVT_SYNC_PAUSED, (e) => handlers.onSyncPaused(e.payload)),
     listen<PeerConnectionEvent>(EVT_PAIRING_COMPLETED, (e) =>
       handlers.onPairingCompleted(e.payload)
+    ),
+    listen<MediaStatePayload>(EVT_PHONE_MEDIA_STATE, (e) =>
+      handlers.onPhoneMediaState?.(e.payload)
+    ),
+    listen<MediaStatePayload>(EVT_PC_MEDIA_STATE, (e) => handlers.onPcMediaState?.(e.payload)),
+    listen<QuickActionResultEvent>(EVT_QUICK_ACTION_RESULT, (e) =>
+      handlers.onQuickActionResult?.(e.payload)
     ),
   ]);
   return () => {
