@@ -549,3 +549,249 @@ fn build_framing_test_client_config(
         .map_err(|err| SyncError::Tls(err.to_string()))?;
     Ok(quinn::ClientConfig::new(Arc::new(quic_tls)))
 }
+
+#[tokio::test]
+async fn media_and_quick_actions_round_trip_and_artwork_limit() {
+    use sync_core::MAX_MEDIA_ARTWORK_BYTES;
+    use sync_proto::v1::{
+        AppVolume, MediaAction, MediaControl, MediaState, QuickActionItem, QuickActionList,
+        QuickActionRequest, QuickActionResult,
+    };
+
+    struct MediaQuickPlugin {
+        media_tx: mpsc::UnboundedSender<MediaState>,
+        ctrl_tx: mpsc::UnboundedSender<MediaControl>,
+        qa_list_tx: mpsc::UnboundedSender<QuickActionList>,
+        qa_req_tx: mpsc::UnboundedSender<QuickActionRequest>,
+        qa_res_tx: mpsc::UnboundedSender<QuickActionResult>,
+    }
+
+    #[async_trait]
+    impl SyncPlugin for MediaQuickPlugin {
+        fn name(&self) -> &'static str {
+            "media-quick-test"
+        }
+
+        async fn on_media_state(&self, _peer_id: &str, state: MediaState) -> Result<(), SyncError> {
+            let _ = self.media_tx.send(state);
+            Ok(())
+        }
+
+        async fn on_media_control(
+            &self,
+            _peer_id: &str,
+            control: MediaControl,
+        ) -> Result<(), SyncError> {
+            let _ = self.ctrl_tx.send(control);
+            Ok(())
+        }
+
+        async fn on_quick_action_list(
+            &self,
+            _peer_id: &str,
+            list: QuickActionList,
+        ) -> Result<(), SyncError> {
+            let _ = self.qa_list_tx.send(list);
+            Ok(())
+        }
+
+        async fn on_quick_action_request(
+            &self,
+            _peer_id: &str,
+            request: QuickActionRequest,
+        ) -> Result<(), SyncError> {
+            let _ = self.qa_req_tx.send(request);
+            Ok(())
+        }
+
+        async fn on_quick_action_result(
+            &self,
+            _peer_id: &str,
+            result: QuickActionResult,
+        ) -> Result<(), SyncError> {
+            let _ = self.qa_res_tx.send(result);
+            Ok(())
+        }
+    }
+
+    let (d_media_tx, mut d_media_rx) = mpsc::unbounded_channel();
+    let (d_ctrl_tx, mut d_ctrl_rx) = mpsc::unbounded_channel();
+    let (d_list_tx, _) = mpsc::unbounded_channel();
+    let (d_req_tx, mut d_req_rx) = mpsc::unbounded_channel();
+    let (d_res_tx, _) = mpsc::unbounded_channel();
+
+    let desktop_plugins = PluginRegistry::new();
+    desktop_plugins
+        .register(Arc::new(MediaQuickPlugin {
+            media_tx: d_media_tx,
+            ctrl_tx: d_ctrl_tx,
+            qa_list_tx: d_list_tx,
+            qa_req_tx: d_req_tx,
+            qa_res_tx: d_res_tx,
+        }))
+        .await;
+
+    let (p_media_tx, mut p_media_rx) = mpsc::unbounded_channel();
+    let (p_ctrl_tx, _) = mpsc::unbounded_channel();
+    let (p_list_tx, mut p_list_rx) = mpsc::unbounded_channel();
+    let (p_req_tx, _) = mpsc::unbounded_channel();
+    let (p_res_tx, mut p_res_rx) = mpsc::unbounded_channel();
+
+    let phone_plugins = PluginRegistry::new();
+    phone_plugins
+        .register(Arc::new(MediaQuickPlugin {
+            media_tx: p_media_tx,
+            ctrl_tx: p_ctrl_tx,
+            qa_list_tx: p_list_tx,
+            qa_req_tx: p_req_tx,
+            qa_res_tx: p_res_tx,
+        }))
+        .await;
+
+    let desktop = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop"),
+        desktop_plugins,
+    )
+    .await
+    .expect("bind desktop");
+    let phone = SyncNode::bind(
+        loopback_addr(),
+        DeviceIdentity::generate("pixel-phone", "Pixel Phone").expect("phone"),
+        phone_plugins,
+    )
+    .await
+    .expect("bind phone");
+
+    let qr = desktop.generate_tofu_qr("127.0.0.1", "849201").expect("qr");
+    desktop
+        .open_pairing_window(Duration::from_secs(60), "849201")
+        .expect("open window");
+    let (accept_res, connect_res) =
+        tokio::join!(desktop.accept_session(), phone.pair_and_connect(&qr));
+    let desktop_sess = accept_res.expect("accept");
+    let phone_sess = connect_res.expect("connect");
+
+    // Oversized artwork (> 128 KB) must be rejected before sending.
+    let oversized = MediaState {
+        source_app: "Spotify".to_string(),
+        title: "Too Big".to_string(),
+        artist: "A".to_string(),
+        album: "B".to_string(),
+        position_ms: 0,
+        duration_ms: 1000,
+        is_playing: true,
+        artwork_jpeg: vec![0xFF; MAX_MEDIA_ARTWORK_BYTES + 1],
+        app_volumes: Vec::new(),
+    };
+    assert!(matches!(
+        desktop_sess.send_media_state(oversized).await,
+        Err(SyncError::Protocol(_))
+    ));
+
+    // Valid MediaState from desktop -> phone
+    let valid_media = MediaState {
+        source_app: "Spotify".to_string(),
+        title: "Midnight City".to_string(),
+        artist: "M83".to_string(),
+        album: "Hurry Up".to_string(),
+        position_ms: 42_000,
+        duration_ms: 243_000,
+        is_playing: true,
+        artwork_jpeg: vec![0xFF, 0xD8, 0xFF, 0xD9],
+        app_volumes: vec![AppVolume {
+            app_id: "spotify.exe".to_string(),
+            display_name: "Spotify".to_string(),
+            volume_0_to_100: 80,
+            muted: false,
+        }],
+    };
+    desktop_sess
+        .send_media_state(valid_media.clone())
+        .await
+        .expect("send media");
+    let got_media = tokio::time::timeout(Duration::from_secs(5), p_media_rx.recv())
+        .await
+        .expect("media timeout")
+        .expect("media recv");
+    assert_eq!(got_media, valid_media);
+
+    // MediaState + AutoPauseCall from phone -> desktop
+    phone_sess
+        .send_media_state(valid_media.clone())
+        .await
+        .expect("phone send media");
+    let got_d_media = tokio::time::timeout(Duration::from_secs(5), d_media_rx.recv())
+        .await
+        .expect("d media timeout")
+        .expect("d media recv");
+    assert_eq!(got_d_media.title, "Midnight City");
+
+    phone_sess
+        .send_media_control(MediaControl {
+            action: MediaAction::AutoPauseCall as i32,
+            seek_ms: 0,
+            app_id: String::new(),
+            volume_0_to_100: 0,
+            muted: false,
+        })
+        .await
+        .expect("send auto pause");
+    let got_ctrl = tokio::time::timeout(Duration::from_secs(5), d_ctrl_rx.recv())
+        .await
+        .expect("ctrl timeout")
+        .expect("ctrl recv");
+    assert_eq!(got_ctrl.action, MediaAction::AutoPauseCall as i32);
+
+    // QuickActionList -> QuickActionRequest -> QuickActionResult
+    desktop_sess
+        .send_quick_action_list(QuickActionList {
+            actions: vec![QuickActionItem {
+                action_id: "lock_pc".to_string(),
+                label: "Lock PC".to_string(),
+                icon: "lock".to_string(),
+                requires_confirm: false,
+            }],
+        })
+        .await
+        .expect("send qa list");
+    let got_list = tokio::time::timeout(Duration::from_secs(5), p_list_rx.recv())
+        .await
+        .expect("list timeout")
+        .expect("list recv");
+    assert_eq!(got_list.actions.len(), 1);
+
+    phone_sess
+        .send_quick_action_request(QuickActionRequest {
+            request_id: "req-42".to_string(),
+            action_id: "lock_pc".to_string(),
+            int_value: None,
+        })
+        .await
+        .expect("send qa req");
+    let got_req = tokio::time::timeout(Duration::from_secs(5), d_req_rx.recv())
+        .await
+        .expect("req timeout")
+        .expect("req recv");
+    assert_eq!(got_req.action_id, "lock_pc");
+
+    desktop_sess
+        .send_quick_action_result(QuickActionResult {
+            request_id: got_req.request_id,
+            ok: true,
+            message: "Locked".to_string(),
+        })
+        .await
+        .expect("send qa res");
+    let got_res = tokio::time::timeout(Duration::from_secs(5), p_res_rx.recv())
+        .await
+        .expect("res timeout")
+        .expect("res recv");
+    assert!(got_res.ok);
+    assert_eq!(got_res.request_id, "req-42");
+
+    phone_sess.close();
+    desktop_sess.close();
+    phone.close();
+    desktop.close();
+}
