@@ -88,5 +88,6 @@ export interface FileTransferItem {
   sha256: string;
   status: TransferStatus;
   direction: "send" | "receive";
+  saved_path?: string;
   error_message?: string;
 }
