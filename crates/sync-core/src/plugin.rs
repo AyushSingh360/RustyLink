@@ -3,7 +3,10 @@
 use crate::error::SyncError;
 use async_trait::async_trait;
 use std::sync::Arc;
-use sync_proto::v1::{ClipboardPayload, DeviceStatus, Notification, NotificationReply};
+use sync_proto::v1::{
+    ClipboardPayload, DeviceStatus, MediaControl, MediaState, Notification, NotificationReply,
+    QuickActionList, QuickActionRequest, QuickActionResult,
+};
 use tokio::sync::RwLock;
 
 /// Completed file received over a dedicated `0x02` file transfer stream.
@@ -65,6 +68,47 @@ pub trait SyncPlugin: Send + Sync {
         &self,
         _peer_id: &str,
         _transfer: CompletedFileTransfer,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer publishes its current media playback metadata and app volumes.
+    async fn on_media_state(&self, _peer_id: &str, _state: MediaState) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer sends a media control or auto-pause/resume command.
+    async fn on_media_control(
+        &self,
+        _peer_id: &str,
+        _control: MediaControl,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer advertises its allowlisted quick-action tiles.
+    async fn on_quick_action_list(
+        &self,
+        _peer_id: &str,
+        _list: QuickActionList,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer requests execution of an allowlisted quick action.
+    async fn on_quick_action_request(
+        &self,
+        _peer_id: &str,
+        _request: QuickActionRequest,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer reports the outcome of a quick-action request.
+    async fn on_quick_action_result(
+        &self,
+        _peer_id: &str,
+        _result: QuickActionResult,
     ) -> Result<(), SyncError> {
         Ok(())
     }
@@ -151,6 +195,75 @@ impl PluginRegistry {
         let plugins = self.plugins.read().await.clone();
         for plugin in plugins {
             plugin.on_file_received(peer_id, transfer.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `MediaState` update to all registered plugins.
+    pub async fn dispatch_media_state(
+        &self,
+        peer_id: &str,
+        state: MediaState,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_media_state(peer_id, state.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `MediaControl` command to all registered plugins.
+    pub async fn dispatch_media_control(
+        &self,
+        peer_id: &str,
+        control: MediaControl,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_media_control(peer_id, control.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `QuickActionList` to all registered plugins.
+    pub async fn dispatch_quick_action_list(
+        &self,
+        peer_id: &str,
+        list: QuickActionList,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_quick_action_list(peer_id, list.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `QuickActionRequest` to all registered plugins.
+    pub async fn dispatch_quick_action_request(
+        &self,
+        peer_id: &str,
+        request: QuickActionRequest,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin
+                .on_quick_action_request(peer_id, request.clone())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `QuickActionResult` to all registered plugins.
+    pub async fn dispatch_quick_action_result(
+        &self,
+        peer_id: &str,
+        result: QuickActionResult,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin
+                .on_quick_action_result(peer_id, result.clone())
+                .await?;
         }
         Ok(())
     }
