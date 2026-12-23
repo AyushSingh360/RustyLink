@@ -11,6 +11,11 @@ interface SyncRepository {
     val lastClipboard: StateFlow<ClipboardEntry?>
     val transfers: StateFlow<List<FileTransferRecord>>
     val incomingReplies: SharedFlow<NotificationReplyEvent>
+    val pcMediaState: StateFlow<MediaPlaybackState?>
+    val incomingMediaControls: SharedFlow<MediaControlCommand>
+    val quickActions: StateFlow<List<QuickActionItemModel>>
+    val quickActionResults: SharedFlow<QuickActionResultEvent>
+    val autoPauseOnCallEnabled: StateFlow<Boolean>
     val errors: SharedFlow<String>
 
     suspend fun startDaemon(): Result<Unit>
@@ -21,5 +26,9 @@ interface SyncRepository {
     suspend fun sendNotification(notification: PhoneNotification): Result<Unit>
     suspend fun sendClipboardText(text: String): Result<Boolean>
     suspend fun sendFileUri(uri: Uri): Result<FileTransferRecord>
+    suspend fun sendMediaState(state: MediaPlaybackState): Result<Unit>
+    suspend fun sendMediaControl(control: MediaControlCommand): Result<Unit>
+    suspend fun sendQuickAction(actionId: String, intValue: Int? = null): Result<String>
+    fun setAutoPauseOnCallEnabled(enabled: Boolean)
     fun forgetTrustedPeer()
 }
