@@ -3,6 +3,7 @@ import { ClipboardPanel } from "./components/ClipboardPanel";
 import { DeviceHud } from "./components/DeviceHud";
 import { FileDropZone } from "./components/FileDropZone";
 import { MediaCard } from "./components/MediaCard";
+import { MirrorModal } from "./components/MirrorModal";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { QrPairingModal } from "./components/QrPairingModal";
 import { QuickActionsPanel } from "./components/QuickActionsPanel";
@@ -70,6 +71,7 @@ export function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [mirrorModalOpen, setMirrorModalOpen] = useState(false);
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [qrResponse, setQrResponse] = useState<PairingQrResponse | null>(null);
@@ -489,6 +491,7 @@ export function App() {
           onTogglePauseSync={() => void handleTogglePauseSync()}
           onDisconnect={() => void handleDisconnect()}
           onOpenQrModal={() => void handleOpenQrModal()}
+          onOpenMirrorModal={() => setMirrorModalOpen(true)}
         />
 
         <div className="grid min-h-0 min-w-0 w-full flex-1 grid-cols-1 gap-3.5 overflow-x-hidden overflow-y-auto glass-scroll lg:grid-cols-[1.15fr_1fr]">
@@ -544,6 +547,14 @@ export function App() {
         error={qrError}
         onClose={handleCloseQrModal}
         onRegeneratePin={() => void handleOpenQrModal()}
+      />
+
+      <MirrorModal
+        open={mirrorModalOpen}
+        peerId={device.deviceId}
+        peerName={device.deviceName}
+        connected={device.connected}
+        onClose={() => setMirrorModalOpen(false)}
       />
     </div>
   );

@@ -130,6 +130,10 @@ pub fn run() {
             daemon::get_quick_actions,
             daemon::save_custom_actions,
             daemon::run_quick_action_local,
+            daemon::start_mirror_stream,
+            daemon::stop_mirror_stream,
+            daemon::request_mirror_keyframe,
+            daemon::send_remote_input,
         ])
         .run(tauri::generate_context!())
     {

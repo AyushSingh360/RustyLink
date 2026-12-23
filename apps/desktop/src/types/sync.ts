@@ -151,3 +151,23 @@ export interface QuickActionResultEvent {
   ok: boolean;
   message: string;
 }
+
+export const RemoteInputKindCode = {
+  TOUCH_DOWN: 1,
+  TOUCH_MOVE: 2,
+  TOUCH_UP: 3,
+  SCROLL: 4,
+  KEY_BACK: 5,
+  KEY_HOME: 6,
+  KEY_RECENTS: 7,
+  TEXT_COMMIT: 8,
+} as const;
+
+export interface RemoteInputPayload {
+  kind: number;
+  x: number;
+  y: number;
+  scroll_dy: number;
+  pointer_id: number;
+  text: string;
+}

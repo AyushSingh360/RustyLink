@@ -1,6 +1,7 @@
 import {
   BatteryCharging,
   BatteryMedium,
+  MonitorSmartphone,
   Pause,
   Play,
   Radio,
@@ -16,6 +17,7 @@ interface DeviceHudProps {
   onTogglePauseSync: () => void;
   onDisconnect: () => void;
   onOpenQrModal: () => void;
+  onOpenMirrorModal: () => void;
 }
 
 export function DeviceHud({
@@ -23,6 +25,7 @@ export function DeviceHud({
   onTogglePauseSync,
   onDisconnect,
   onOpenQrModal,
+  onOpenMirrorModal,
 }: DeviceHudProps) {
   const batteryBarWidth = `${Math.max(4, Math.min(100, device.batteryPercent))}%`;
 
@@ -136,6 +139,17 @@ export function DeviceHud({
               </>
             )}
           </button>
+
+          {device.connected && (
+            <button
+              type="button"
+              onClick={onOpenMirrorModal}
+              className="glass-pill-active flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium text-ink-primary"
+            >
+              <MonitorSmartphone className="h-3.5 w-3.5 text-accent-primary" />
+              <span>Mirror Screen</span>
+            </button>
+          )}
 
           {device.connected && (
             <button

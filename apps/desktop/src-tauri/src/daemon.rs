@@ -19,13 +19,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sync_core::transfer::TransferLimits;
 use sync_core::{
     sha256_hex, CompletedFileTransfer, DeviceIdentity, MdnsDiscovery, PeerSession, PluginRegistry,
-    SyncError, SyncNode, SyncPlugin, TofuQrPayload, DEFAULT_CLIPBOARD_DEBOUNCE, FILE_CHUNK_SIZE,
-    MDNS_SERVICE_TYPE,
+    SyncError, SyncNode, SyncPlugin, TofuQrPayload, VideoFrame, DEFAULT_CLIPBOARD_DEBOUNCE,
+    FILE_CHUNK_SIZE, MDNS_SERVICE_TYPE,
 };
 use sync_proto::v1::{
-    ClipboardPayload, DeviceStatus, MediaControl, MediaState, Notification, NotificationReply,
-    QuickActionRequest,
+    ClipboardPayload, DeviceStatus, MediaControl, MediaState, MirrorAction, MirrorControl,
+    Notification, NotificationReply, QuickActionRequest, RemoteInputEvent,
 };
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
@@ -148,12 +149,23 @@ pub struct DaemonSnapshot {
     pub debounce_seconds: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RemoteInputPayload {
+    pub kind: i32,
+    pub x: f32,
+    pub y: f32,
+    pub scroll_dy: f32,
+    pub pointer_id: i32,
+    pub text: String,
+}
+
 struct DesktopSyncPlugin {
     app: AppHandle,
     paused: Arc<AtomicBool>,
     peer_names: Arc<RwLock<HashMap<String, String>>>,
     sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
     media_service: Arc<MediaService>,
+    mirror_channel: Arc<RwLock<Option<Channel<Vec<u8>>>>>,
 }
 
 #[async_trait]
@@ -328,6 +340,17 @@ impl SyncPlugin for DesktopSyncPlugin {
         }
         Ok(())
     }
+
+    async fn on_video_frame(&self, _peer_id: &str, frame: VideoFrame) -> Result<(), SyncError> {
+        let guard = self.mirror_channel.read().await;
+        if let Some(channel) = guard.as_ref() {
+            let packet = frame.encode_packet()?;
+            if let Err(err) = channel.send(packet) {
+                warn!("failed to forward video frame over mirror channel: {err}");
+            }
+        }
+        Ok(())
+    }
 }
 
 fn media_state_to_payload(state: &MediaState, paused_by_call: bool) -> MediaStatePayload {
@@ -370,6 +393,7 @@ pub struct DaemonState {
     active_transfers: Arc<RwLock<HashMap<String, AbortHandle>>>,
     clipboard_watcher: Mutex<Option<ClipboardWatcher>>,
     media_service: Arc<MediaService>,
+    mirror_channel: Arc<RwLock<Option<Channel<Vec<u8>>>>>,
     transfer_seq: AtomicU64,
 }
 
@@ -389,6 +413,7 @@ impl DaemonState {
         let peer_names = Arc::new(RwLock::new(HashMap::new()));
         let active_peer_id = Arc::new(RwLock::new(None));
         let active_transfers = Arc::new(RwLock::new(HashMap::new()));
+        let mirror_channel = Arc::new(RwLock::new(None));
 
         let media_sessions = Arc::clone(&sessions);
         let media_active = Arc::clone(&active_peer_id);
@@ -417,6 +442,7 @@ impl DaemonState {
             peer_names: Arc::clone(&peer_names),
             sessions: Arc::clone(&sessions),
             media_service: Arc::clone(&media_service),
+            mirror_channel: Arc::clone(&mirror_channel),
         });
 
         let node = tauri::async_runtime::block_on(async {
@@ -596,6 +622,7 @@ impl DaemonState {
             active_transfers,
             clipboard_watcher: Mutex::new(Some(watcher)),
             media_service,
+            mirror_channel,
             transfer_seq: AtomicU64::new(1),
         })
     }
@@ -629,6 +656,7 @@ impl DaemonState {
             }
         }
         tauri::async_runtime::block_on(async {
+            *self.mirror_channel.write().await = None;
             let mut map = self.sessions.write().await;
             for (_, session) in map.drain() {
                 session.close();
@@ -1081,6 +1109,90 @@ pub async fn run_quick_action_local(
     };
     let _ = app.emit(EVT_QUICK_ACTION_RESULT, &evt);
     Ok(evt)
+}
+
+#[tauri::command]
+pub async fn start_mirror_stream(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+    on_frame: Channel<Vec<u8>>,
+    max_width: Option<u32>,
+    target_fps: Option<u32>,
+    bitrate_bps: Option<u32>,
+) -> Result<(), String> {
+    let session = state.resolve_session(peer_id).await?;
+    *state.mirror_channel.write().await = Some(on_frame);
+
+    if let Err(err) = session
+        .send_mirror_control(MirrorControl {
+            action: MirrorAction::StartMirror as i32,
+            max_width: max_width.unwrap_or(1080),
+            target_fps: target_fps.unwrap_or(30),
+            bitrate_bps: bitrate_bps.unwrap_or(4_000_000),
+        })
+        .await
+    {
+        *state.mirror_channel.write().await = None;
+        return Err(err.to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_mirror_stream(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+) -> Result<(), String> {
+    *state.mirror_channel.write().await = None;
+    if let Ok(session) = state.resolve_session(peer_id).await {
+        session
+            .send_mirror_control(MirrorControl {
+                action: MirrorAction::StopMirror as i32,
+                max_width: 0,
+                target_fps: 0,
+                bitrate_bps: 0,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn request_mirror_keyframe(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+) -> Result<(), String> {
+    let session = state.resolve_session(peer_id).await?;
+    session
+        .send_mirror_control(MirrorControl {
+            action: MirrorAction::RequestKeyframe as i32,
+            max_width: 0,
+            target_fps: 0,
+            bitrate_bps: 0,
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_remote_input(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+    input: RemoteInputPayload,
+) -> Result<(), String> {
+    let session = state.resolve_session(peer_id).await?;
+    session
+        .send_remote_input(RemoteInputEvent {
+            kind: input.kind,
+            x: input.x.clamp(0.0, 1.0),
+            y: input.y.clamp(0.0, 1.0),
+            scroll_dy: input.scroll_dy,
+            pointer_id: input.pointer_id,
+            text: input.text,
+        })
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn generate_csprng_pin() -> Result<String, String> {
