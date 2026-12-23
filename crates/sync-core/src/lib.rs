@@ -21,3 +21,6 @@ pub use transport::{PeerSession, SyncNode};
 
 /// RustyLink wire protocol version (`v1`).
 pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Maximum permitted `MediaState.artwork_jpeg` payload size (128 KB).
+pub const MAX_MEDIA_ARTWORK_BYTES: usize = 128 * 1024;
