@@ -1,4 +1,5 @@
-import { CopyCheck, Eye, EyeOff, Link2, Minus, QrCode, Square, X } from "lucide-react";
+import { CopyCheck, Eye, EyeOff, Minus, QrCode, Square, X } from "lucide-react";
+import rustyLogo from "../assets/logo.png";
 
 interface TitlebarProps {
   peerName: string;
@@ -30,8 +31,12 @@ export function Titlebar({
     >
       {/* Brand + Peer Presence (pointer-events-none keeps drag region seamless) */}
       <div className="pointer-events-none flex items-center gap-2.5">
-        <div className="glass-pill flex h-6 w-6 items-center justify-center rounded-lg">
-          <Link2 className="h-3.5 w-3.5 text-accent-primary" />
+        <div className="glass-pill flex h-6 w-6 items-center justify-center overflow-hidden rounded-lg bg-white/90 p-0.5">
+          <img
+            src={rustyLogo}
+            alt="RustyLink"
+            className="h-full w-full object-contain"
+          />
         </div>
         <span className="text-xs font-semibold tracking-wide text-ink-primary">
           RustyLink
