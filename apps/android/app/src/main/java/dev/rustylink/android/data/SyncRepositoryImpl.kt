@@ -1,8 +1,11 @@
 package dev.rustylink.android.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import dev.rustylink.android.domain.ClipboardEntry
 import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
@@ -32,6 +35,7 @@ import uniffi.sync_ffi.FfiPeerInfo
 import uniffi.sync_ffi.FfiReceivedFile
 import uniffi.sync_ffi.SyncDaemon
 import uniffi.sync_ffi.SyncEventCallback
+import java.net.URLConnection
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -113,13 +117,16 @@ class SyncRepositoryImpl(
         }
 
         override fun onFileReceived(peerId: String, file: FfiReceivedFile) {
+            val savedResult = saveToDownloads(file.fileName, file.data)
             val record = FileTransferRecord(
                 transferId = file.transferId,
                 fileName = file.fileName,
                 totalBytes = file.data.size.toLong(),
                 sha256 = file.sha256,
                 direction = FileTransferRecord.Direction.RECEIVE,
-                status = FileTransferRecord.Status.COMPLETED,
+                status = if (savedResult.isSuccess) FileTransferRecord.Status.COMPLETED else FileTransferRecord.Status.FAILED,
+                savedLocation = savedResult.getOrNull(),
+                errorMessage = savedResult.exceptionOrNull()?.message,
             )
             _transfers.update { listOf(record) + it }
         }
@@ -272,6 +279,42 @@ class SyncRepositoryImpl(
     override fun forgetTrustedPeer() {
         trustedPeerStore.clear()
         _trustedPeer.value = null
+    }
+
+    private fun saveToDownloads(rawFileName: String, data: ByteArray): Result<String> = runCatching {
+        val safeName = rawFileName
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: "received_file.bin"
+        val mimeType = URLConnection.guessContentTypeFromName(safeName) ?: "application/octet-stream"
+        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/RustyLink"
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Failed to create MediaStore Downloads entry for $safeName")
+
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(data)
+            } ?: error("Failed to open output stream for $safeName")
+
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+            "Downloads/RustyLink/$safeName"
+        } catch (err: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw err
+        }
     }
 
     private fun sha256Hex(bytes: ByteArray): String {
