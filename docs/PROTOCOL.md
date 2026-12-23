@@ -26,6 +26,8 @@ Opened immediately after QUIC handshake completes. Carries:
 - `DeviceStatus` (battery, charging state, network type)
 - `Notification` / `NotificationReply`
 - `ClipboardPayload` (includes `source_device_id` and `sha256` for loop prevention)
+- `MediaState` / `MediaControl` (two-way playback metadata, per-app volumes, `artwork_jpeg` capped at 128 KB, and `AUTO_PAUSE_CALL` / `AUTO_RESUME_CALL` call triggers)
+- `QuickActionList` / `QuickActionRequest` / `QuickActionResult` (desktop-allowlisted quick-action IDs only; no arbitrary shell commands)
 
 ### File Transfer Stream (`0x02`)
 A dedicated stream is opened per file transfer to avoid head-of-line blocking on the control stream.
