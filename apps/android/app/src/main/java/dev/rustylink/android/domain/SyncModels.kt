@@ -53,6 +53,7 @@ data class FileTransferRecord(
     val sha256: String,
     val direction: Direction,
     val status: Status,
+    val savedLocation: String? = null,
     val errorMessage: String? = null,
 ) {
     enum class Direction { SEND, RECEIVE }
