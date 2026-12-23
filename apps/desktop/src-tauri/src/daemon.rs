@@ -17,7 +17,7 @@ use sync_core::{
     MDNS_SERVICE_TYPE,
 };
 use sync_proto::v1::{ClipboardPayload, DeviceStatus, Notification, NotificationReply};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
 use tracing::{info, warn};
@@ -83,6 +83,7 @@ pub struct TransferProgressEvent {
     pub sha256: String,
     pub status: String,
     pub direction: String,
+    pub saved_path: Option<String>,
     pub error_message: Option<String>,
 }
 
@@ -192,20 +193,51 @@ impl SyncPlugin for DesktopSyncPlugin {
         transfer: CompletedFileTransfer,
     ) -> Result<(), SyncError> {
         let size = transfer.data.len() as u64;
-        let _ = self.app.emit(
-            EVT_TRANSFER_PROGRESS,
-            TransferProgressEvent {
-                transfer_id: transfer.transfer_id,
-                file_name: transfer.file_name,
-                total_size: size,
-                bytes_transferred: size,
-                chunk_size: FILE_CHUNK_SIZE,
-                sha256: transfer.sha256,
-                status: "completed".to_string(),
-                direction: "receive".to_string(),
-                error_message: None,
-            },
-        );
+        match save_received_to_downloads(&self.app, &transfer.file_name, &transfer.data).await {
+            Ok(saved_path) => {
+                let saved_str = saved_path.to_string_lossy().into_owned();
+                info!(
+                    "saved received file '{}' to {saved_str}",
+                    transfer.file_name
+                );
+                let _ = self.app.emit(
+                    EVT_TRANSFER_PROGRESS,
+                    TransferProgressEvent {
+                        transfer_id: transfer.transfer_id,
+                        file_name: transfer.file_name,
+                        total_size: size,
+                        bytes_transferred: size,
+                        chunk_size: FILE_CHUNK_SIZE,
+                        sha256: transfer.sha256,
+                        status: "completed".to_string(),
+                        direction: "receive".to_string(),
+                        saved_path: Some(saved_str),
+                        error_message: None,
+                    },
+                );
+            }
+            Err(err) => {
+                warn!(
+                    "failed to save received file '{}': {err}",
+                    transfer.file_name
+                );
+                let _ = self.app.emit(
+                    EVT_TRANSFER_PROGRESS,
+                    TransferProgressEvent {
+                        transfer_id: transfer.transfer_id,
+                        file_name: transfer.file_name,
+                        total_size: size,
+                        bytes_transferred: size,
+                        chunk_size: FILE_CHUNK_SIZE,
+                        sha256: transfer.sha256,
+                        status: "failed".to_string(),
+                        direction: "receive".to_string(),
+                        saved_path: None,
+                        error_message: Some(err),
+                    },
+                );
+            }
+        }
         Ok(())
     }
 }
@@ -265,6 +297,14 @@ impl DaemonState {
             .local_addr()
             .map(|a| a.port())
             .map_err(|e| e.to_string())?;
+        info!(
+            "QUIC SyncNode bound on port {bound_port} (fingerprint: {})",
+            node.identity().fingerprint
+        );
+        info!(
+            "QUIC SyncNode bound on port {bound_port} (fingerprint: {})",
+            node.identity().fingerprint
+        );
 
         // Start mDNS advertisement for _rustylink._udp.local.
         let mdns = match MdnsDiscovery::new() {
@@ -297,6 +337,8 @@ impl DaemonState {
                         let peer_id = session.peer_device_id.clone();
                         let peer_name = session.peer_device_name.clone();
                         let peer_fp = session.peer_fingerprint.clone();
+                        info!("TOFU handshake succeeded for peer '{peer_name}' ({peer_id}, {peer_fp})");
+                        accept_node.close_pairing_window();
 
                         {
                             let mut map = accept_sessions.write().await;
@@ -320,12 +362,20 @@ impl DaemonState {
                             peer_device_name: peer_name,
                             peer_fingerprint: peer_fp,
                         };
-                        let _ = accept_app.emit(EVT_PEER_CONNECTION, &evt);
-                        let _ = accept_app.emit(EVT_PAIRING_COMPLETED, &evt);
+                        if let Err(err) = accept_app.emit(EVT_PEER_CONNECTION, &evt) {
+                            warn!("failed to emit {EVT_PEER_CONNECTION}: {err}");
+                        } else {
+                            info!("emitted {EVT_PEER_CONNECTION} for {}", evt.peer_device_id);
+                        }
+                        if let Err(err) = accept_app.emit(EVT_PAIRING_COMPLETED, &evt) {
+                            warn!("failed to emit {EVT_PAIRING_COMPLETED}: {err}");
+                        } else {
+                            info!("emitted {EVT_PAIRING_COMPLETED} for {}", evt.peer_device_id);
+                        }
                     }
                     Err(SyncError::Closed) => break,
                     Err(err) => {
-                        warn!("session accept error: {err}");
+                        warn!("incoming QUIC/TOFU session rejected: {err}");
                     }
                 }
             }
@@ -503,8 +553,12 @@ pub async fn open_pairing_window(
         .map_err(|e| e.to_string())?;
     let payload = state
         .node
-        .generate_tofu_qr(lan_ip, pin)
+        .generate_tofu_qr(&lan_ip, pin)
         .map_err(|e| e.to_string())?;
+    info!(
+        "opened TOFU pairing window (ttl={ttl}s, endpoint={}:{})",
+        payload.lan_ip, payload.port
+    );
 
     Ok(PairingQrResponse {
         payload,
@@ -516,6 +570,7 @@ pub async fn open_pairing_window(
 #[tauri::command]
 pub async fn close_pairing_window(state: State<'_, DaemonState>) -> Result<(), String> {
     state.node.close_pairing_window();
+    info!("closed TOFU pairing window");
     Ok(())
 }
 
@@ -624,6 +679,7 @@ pub async fn send_file(
             sha256: String::new(),
             status: "transferring".to_string(),
             direction: "send".to_string(),
+            saved_path: None,
             error_message: None,
         },
     );
@@ -659,6 +715,7 @@ pub async fn send_file(
                         sha256: digest,
                         status: "completed".to_string(),
                         direction: "send".to_string(),
+                        saved_path: None,
                         error_message: None,
                     },
                 );
@@ -675,6 +732,7 @@ pub async fn send_file(
                         sha256: String::new(),
                         status: "failed".to_string(),
                         direction: "send".to_string(),
+                        saved_path: None,
                         error_message: Some(err),
                     },
                 );
@@ -711,6 +769,7 @@ pub async fn cancel_file_transfer(
                 sha256: String::new(),
                 status: "cancelled".to_string(),
                 direction: "send".to_string(),
+                saved_path: None,
                 error_message: Some("Cancelled by user".to_string()),
             },
         );
@@ -821,4 +880,65 @@ fn now_millis() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+async fn save_received_to_downloads(
+    app: &AppHandle,
+    raw_file_name: &str,
+    data: &[u8],
+) -> Result<std::path::PathBuf, String> {
+    let base_downloads = app
+        .path()
+        .download_dir()
+        .ok()
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .or_else(|| std::env::var_os("HOME"))
+                .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+        })
+        .ok_or_else(|| "unable to locate user Downloads folder".to_string())?;
+
+    let target_dir = base_downloads.join("RustyLink");
+    tokio::fs::create_dir_all(&target_dir)
+        .await
+        .map_err(|e| format!("failed to create {}: {e}", target_dir.display()))?;
+
+    let safe_name = Path::new(raw_file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .unwrap_or("received_file.bin");
+
+    let target_path = unique_target_path(&target_dir, safe_name);
+    tokio::fs::write(&target_path, data)
+        .await
+        .map_err(|e| format!("failed to write {}: {e}", target_path.display()))?;
+
+    Ok(target_path)
+}
+
+fn unique_target_path(dir: &Path, file_name: &str) -> std::path::PathBuf {
+    let initial = dir.join(file_name);
+    if !initial.exists() {
+        return initial;
+    }
+    let path = Path::new(file_name);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("file");
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for idx in 1u32..=9999 {
+        let candidate_name = match ext {
+            Some(ext) => format!("{stem} ({idx}).{ext}"),
+            None => format!("{stem} ({idx})"),
+        };
+        let candidate = dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(format!("{stem}-{}", now_millis()))
 }
