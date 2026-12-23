@@ -150,6 +150,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!errorBanner) return;
+    const timer = window.setTimeout(() => setErrorBanner(null), 8000);
+    return () => window.clearTimeout(timer);
+  }, [errorBanner]);
+
+  useEffect(() => {
     void queryIsMaximized().then(setIsMaximized);
     void refreshSnapshot();
     void getPcMediaStateIpc().then((m) => {
@@ -462,14 +468,16 @@ export function App() {
         onClose={() => void closeAppWindow()}
       />
 
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3.5 p-4">
+      <main className="relative z-10 flex min-h-0 min-w-0 w-full flex-1 flex-col gap-3.5 overflow-x-hidden p-4">
         {errorBanner && (
-          <div className="flex items-center justify-between rounded-xl border border-accent-rose/40 bg-accent-rose/15 px-3 py-2 text-xs text-accent-rose">
-            <span>{errorBanner}</span>
+          <div className="flex w-full min-w-0 items-start justify-between gap-3 rounded-xl border border-accent-rose/40 bg-accent-rose/15 px-3 py-2 text-xs text-accent-rose">
+            <span className="max-h-20 min-w-0 flex-1 overflow-y-auto whitespace-normal break-words">
+              {errorBanner}
+            </span>
             <button
               type="button"
               onClick={() => setErrorBanner(null)}
-              className="ml-3 underline"
+              className="shrink-0 underline"
             >
               Dismiss
             </button>
@@ -483,8 +491,8 @@ export function App() {
           onOpenQrModal={() => void handleOpenQrModal()}
         />
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-3.5 overflow-y-auto glass-scroll lg:grid-cols-[1.15fr_1fr]">
-          <div className="flex min-h-0 flex-col gap-3.5">
+        <div className="grid min-h-0 min-w-0 w-full flex-1 grid-cols-1 gap-3.5 overflow-x-hidden overflow-y-auto glass-scroll lg:grid-cols-[1.15fr_1fr]">
+          <div className="flex min-h-0 min-w-0 w-full flex-col gap-3.5">
             <NotificationsPanel
               notifications={notifications}
               onSendReply={(id, text) => void handleSendReply(id, text)}
@@ -500,7 +508,7 @@ export function App() {
             />
           </div>
 
-          <div className="flex min-h-0 flex-col gap-3.5">
+          <div className="flex min-h-0 min-w-0 w-full flex-col gap-3.5">
             <ClipboardPanel
               clipboard={clipboard}
               connected={device.connected}
