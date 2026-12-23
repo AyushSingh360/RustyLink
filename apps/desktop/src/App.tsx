@@ -105,34 +105,36 @@ export function App() {
     }
   }, [reducedTransparency]);
 
+  const refreshSnapshot = useCallback(async () => {
+    try {
+      const snap = await getDaemonSnapshot();
+      if (!snap) return;
+      setDevice((prev) => ({
+        ...prev,
+        paused: snap.paused,
+        mdnsService: snap.mdns_service,
+        peerAddress: snap.local_addr,
+        certFingerprint: snap.connected_peer
+          ? snap.connected_peer.peer_fingerprint
+          : snap.local_fingerprint,
+        connected: Boolean(snap.connected_peer?.connected),
+        deviceId: snap.connected_peer?.peer_device_id ?? "",
+        deviceName: snap.connected_peer?.peer_device_name ?? "No Phone Paired",
+        tofuVerified: Boolean(snap.connected_peer?.connected),
+      }));
+      setClipboard((prev) => ({
+        ...prev,
+        debounceSeconds: snap.debounce_seconds,
+      }));
+    } catch (err) {
+      setErrorBanner(String(err));
+    }
+  }, []);
+
   useEffect(() => {
     void queryIsMaximized().then(setIsMaximized);
-
-    void getDaemonSnapshot()
-      .then((snap) => {
-        if (!snap) return;
-        setDevice((prev) => ({
-          ...prev,
-          paused: snap.paused,
-          mdnsService: snap.mdns_service,
-          peerAddress: snap.local_addr,
-          certFingerprint: snap.connected_peer
-            ? snap.connected_peer.peer_fingerprint
-            : snap.local_fingerprint,
-          connected: Boolean(snap.connected_peer?.connected),
-          deviceId: snap.connected_peer?.peer_device_id ?? "",
-          deviceName: snap.connected_peer?.peer_device_name ?? "No Phone Paired",
-          tofuVerified: Boolean(snap.connected_peer?.connected),
-        }));
-        setClipboard((prev) => ({
-          ...prev,
-          debounceSeconds: snap.debounce_seconds,
-        }));
-      })
-      .catch((err) => {
-        setErrorBanner(String(err));
-      });
-  }, []);
+    void refreshSnapshot();
+  }, [refreshSnapshot]);
 
   const handleQueueFiles = useCallback(
     async (paths: string[]) => {
@@ -162,6 +164,11 @@ export function App() {
           certFingerprint: evt.connected ? evt.peer_fingerprint : prev.certFingerprint,
           tofuVerified: evt.connected,
         }));
+        if (evt.connected) {
+          setQrModalOpen(false);
+          setQrResponse(null);
+          void refreshSnapshot();
+        }
       },
       onDeviceStatus: (evt) => {
         setDevice((prev) => ({
@@ -209,6 +216,7 @@ export function App() {
             sha256: evt.sha256 || (idx >= 0 ? prev[idx].sha256 : ""),
             status: evt.status,
             direction: evt.direction,
+            saved_path: evt.saved_path ?? undefined,
             error_message: evt.error_message ?? undefined,
           };
           if (idx >= 0) {
@@ -223,26 +231,35 @@ export function App() {
         setDevice((prev) => ({ ...prev, paused }));
       },
       onPairingCompleted: () => {
-        // Pairing window already auto-closed in sync-core; close QR modal cleanly.
+        // Pairing window already auto-closed in sync-core; close QR modal and refresh snapshot.
         setQrModalOpen(false);
         setQrResponse(null);
+        void refreshSnapshot();
       },
-    }).then((unlisten) => {
-      cleanupEvents = unlisten;
-    });
+    })
+      .then((unlisten) => {
+        cleanupEvents = unlisten;
+      })
+      .catch((err) => {
+        console.warn("Unable to subscribe to sync events:", err);
+      });
 
     void subscribeToNativeFileDrop(
       (hovering) => setIsDraggingFiles(hovering),
       (paths) => void handleQueueFiles(paths)
-    ).then((unlisten) => {
-      cleanupDrop = unlisten;
-    });
+    )
+      .then((unlisten) => {
+        cleanupDrop = unlisten;
+      })
+      .catch((err) => {
+        console.warn("Unable to subscribe to file drop events:", err);
+      });
 
     return () => {
       cleanupEvents?.();
       cleanupDrop?.();
     };
-  }, [handleQueueFiles]);
+  }, [handleQueueFiles, refreshSnapshot]);
 
   const handleOpenQrModal = async () => {
     setQrModalOpen(true);
