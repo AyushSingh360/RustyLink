@@ -34,11 +34,11 @@ RustyLink keeps your phone and PC connected over the local network with QUIC, mu
 | Notification mirroring + inline `RemoteInput` replies | ✅ | ✅ | `NotificationListenerService` |
 | File transfer with SHA-256 verification | ✅ | ✅ | 64 KiB chunks; 100 MB Android source cap |
 | Two-way media control (play/pause/next/seek, per-app volume) | ✅ | ✅ | Windows SMTC + WASAPI; Android `MediaSessionManager` |
-| Auto-Pause on Call | ✅ | ✅ | Pauses sync while a phone call is active |
+| Auto-Pause on Call | ✅ | ✅ | Auto-pauses PC media playback during phone calls and resumes only if paused by the call (`TelephonyCallback`) |
 | Quick actions (lock, sleep, mute, volume, brightness, custom allowlisted scripts) | ✅ | ✅ | Custom actions in `%APPDATA%\RustyLink\actions.json` |
 | Screen mirroring (MediaProjection → WebCodecs H.264 Annex-B) | ✅ | ✅ | 2 MiB/frame cap, keyframe requests |
 | Remote input (touch, scroll, key, text via Accessibility) | ✅ | ✅ | High-frequency pointer events use QUIC datagrams |
-| Native glassmorphism | ✅ | ✅ | Windows 11 Mica / macOS Liquid Glass; Android Compose glass theme |
+| Native glassmorphism | ✅ | ✅ | Windows 11 Mica / macOS Liquid Glass; Android Compose glass theme + Haze 1.6.10 live backdrop blur |
 | System tray + custom frameless window | ✅ | — | Tauri v2 |
 | Trusted-peer persistence | ✅ | ✅ | Android `SharedPreferences` |
 
@@ -62,7 +62,7 @@ RustyLink keeps your phone and PC connected over the local network with QUIC, mu
 | Rust workspace | Rust 2021, `tokio` 1, `quinn` 0.11 / `quinn-proto`, `rustls` 0.23 (`aws-lc-rs`), `mdns-sd` 0.21, `prost` 0.14, `uniffi` 0.33 |
 | Desktop shell | Tauri v2, `window-vibrancy` 0.8, `arboard` 3, `smtc-suite` 2.6, `windows` 0.62 |
 | Desktop frontend | React 18, TypeScript 5.7, Vite 6, Tailwind CSS 3.4, lucide-react, qrcode.react |
-| Android | Kotlin 2.0.21, Jetpack Compose (BOM 2024.12.01), CameraX 1.4.1, ZXing 3.5.3, Coroutines 1.9.0, AGP 8.7.3 |
+| Android | Kotlin 2.0.21, Jetpack Compose (BOM 2024.12.01), Haze 1.6.10 (live backdrop blur), CameraX 1.4.1, ZXing 3.5.3, Coroutines 1.9.0, AGP 8.7.3 |
 | Android platform | compileSdk/targetSdk 35, minSdk 29, ABIs `arm64-v8a` + `x86_64` |
 
 ---
@@ -84,6 +84,7 @@ rustylink/
 │           ├── java/     # dev.rustylink.android + generated uniffi.sync_ffi
 │           └── res/      # Launcher icons, drawables
 ├── docs/
+│   ├── assets/           # Architecture, protocol, pairing, and capability SVGs
 │   └── PROTOCOL.md       # Envelope, QUIC stream IDs, datagrams, TOFU QR schema
 ├── scripts/
 │   └── build-ndk.ps1     # cargo-ndk + uniffi-bindgen Android binding builder
@@ -103,7 +104,7 @@ rustylink/
 - **Node.js + npm** for the desktop frontend
 - **Android SDK + NDK** (API 29+), **JDK 17**, plus:
   - `cargo install cargo-ndk`
-  - `cargo install uniffi_bindgen --version 0.33.0`
+  - `cargo install uniffi --version 0.33.0 --features cli --bin uniffi-bindgen`
 
 ### 1. Rust Core Verification
 
@@ -124,6 +125,7 @@ npm run tauri dev
 - **Glassmorphism:** Native Windows 11 Mica (`apply_mica`) / macOS Liquid Glass (`apply_liquid_glass`) with a 3-layer `tokens.css` system and Reduced Transparency mode.
 - **Received Files:** Saved automatically to `Downloads\RustyLink\` after SHA-256 verification.
 - **Frontend-only build:** `npm run build` runs `tsc && vite build`.
+- **Desktop Rust checks:** Because `apps/desktop/src-tauri` is a standalone Cargo package outside the root workspace, also run `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` inside `apps/desktop/src-tauri`.
 
 ### 3. Android Companion (`apps/android`)
 
@@ -139,11 +141,16 @@ npm run tauri dev
 
    ```powershell
    cd apps/android
-   .\gradlew assembleDebug
+   .\gradlew.bat assembleDebug
    ```
 
 - **Background Sync:** Runs `SyncDaemon` inside an Android 14/15 `connectedDevice` `ForegroundService`, with `NotificationListenerService` for `RemoteInput` replies and CameraX TOFU QR pairing.
 - **Received Files:** Saved automatically to `Download/RustyLink` via `MediaStore.Downloads`.
+
+### Troubleshooting / First Run
+
+- **Windows Defender Firewall:** On first launch, allow `rustylink-desktop` on **Private networks** for UDP mDNS (`5353`) and QUIC (`_rustylink._udp.local.`) discovery/connections.
+- **Android 13–15 Sideloaded Accessibility:** When installing the debug APK directly, Android restricts Accessibility permissions for sideloaded apps. Open **App Info → 3-dot menu → Allow restricted settings** before enabling `RustyLink Remote Control` in Accessibility Settings.
 
 ---
 
@@ -265,3 +272,14 @@ Planned items tracked in [`plan.md`](plan.md) include off-LAN P2P connectivity v
 - [`docs/PROTOCOL.md`](docs/PROTOCOL.md) — wire protocol, stream framing, datagrams, and QR pairing schema.
 - [`AGENTS.md`](AGENTS.md) — repo architecture invariants and engineering guardrails.
 - [`plan.md`](plan.md) — roadmap and design decisions.
+
+---
+
+## License
+
+Dual-licensed under either of:
+
+- Apache License, Version 2.0 ([`LICENSE-APACHE`](LICENSE-APACHE))
+- MIT License ([`LICENSE-MIT`](LICENSE-MIT))
+
+at your option.
