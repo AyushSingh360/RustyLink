@@ -727,9 +727,21 @@ internal interface UniffiCallbackInterfaceSyncEventCallbackMethod5 : com.sun.jna
     fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceSyncEventCallbackMethod6 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod7 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod8 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`actions`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod9 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`result`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSyncEventCallbackMethod10 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerConnected", "onNotification", "onNotificationReply", "onClipboard", "onDeviceStatus", "onFileReceived", "onError")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "onPeerConnected", "onNotification", "onNotificationReply", "onClipboard", "onDeviceStatus", "onFileReceived", "onMediaState", "onMediaControl", "onQuickActionList", "onQuickActionResult", "onError")
 internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
@@ -739,7 +751,11 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
     @JvmField internal var `onClipboard`: UniffiCallbackInterfaceSyncEventCallbackMethod3? = null,
     @JvmField internal var `onDeviceStatus`: UniffiCallbackInterfaceSyncEventCallbackMethod4? = null,
     @JvmField internal var `onFileReceived`: UniffiCallbackInterfaceSyncEventCallbackMethod5? = null,
-    @JvmField internal var `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod6? = null,
+    @JvmField internal var `onMediaState`: UniffiCallbackInterfaceSyncEventCallbackMethod6? = null,
+    @JvmField internal var `onMediaControl`: UniffiCallbackInterfaceSyncEventCallbackMethod7? = null,
+    @JvmField internal var `onQuickActionList`: UniffiCallbackInterfaceSyncEventCallbackMethod8? = null,
+    @JvmField internal var `onQuickActionResult`: UniffiCallbackInterfaceSyncEventCallbackMethod9? = null,
+    @JvmField internal var `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -750,8 +766,12 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
         `onClipboard`: UniffiCallbackInterfaceSyncEventCallbackMethod3? = null,
         `onDeviceStatus`: UniffiCallbackInterfaceSyncEventCallbackMethod4? = null,
         `onFileReceived`: UniffiCallbackInterfaceSyncEventCallbackMethod5? = null,
-        `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod6? = null,
-    ): UniffiVTableCallbackInterfaceSyncEventCallback(`uniffiFree`,`uniffiClone`,`onPeerConnected`,`onNotification`,`onNotificationReply`,`onClipboard`,`onDeviceStatus`,`onFileReceived`,`onError`,), Structure.ByValue
+        `onMediaState`: UniffiCallbackInterfaceSyncEventCallbackMethod6? = null,
+        `onMediaControl`: UniffiCallbackInterfaceSyncEventCallbackMethod7? = null,
+        `onQuickActionList`: UniffiCallbackInterfaceSyncEventCallbackMethod8? = null,
+        `onQuickActionResult`: UniffiCallbackInterfaceSyncEventCallbackMethod9? = null,
+        `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10? = null,
+    ): UniffiVTableCallbackInterfaceSyncEventCallback(`uniffiFree`,`uniffiClone`,`onPeerConnected`,`onNotification`,`onNotificationReply`,`onClipboard`,`onDeviceStatus`,`onFileReceived`,`onMediaState`,`onMediaControl`,`onQuickActionList`,`onQuickActionResult`,`onError`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceSyncEventCallback) {
         `uniffiFree` = other.`uniffiFree`
@@ -762,6 +782,10 @@ internal open class UniffiVTableCallbackInterfaceSyncEventCallback(
         `onClipboard` = other.`onClipboard`
         `onDeviceStatus` = other.`onDeviceStatus`
         `onFileReceived` = other.`onFileReceived`
+        `onMediaState` = other.`onMediaState`
+        `onMediaControl` = other.`onMediaControl`
+        `onQuickActionList` = other.`onQuickActionList`
+        `onQuickActionResult` = other.`onQuickActionResult`
         `onError` = other.`onError`
     }
 
@@ -819,9 +843,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_file_bytes(
     ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_media_control(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_media_state(
+    ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_notification(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_notification_reply(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_syncdaemon_send_quick_action_request(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_syncdaemon_start_daemon(
     ): Int
@@ -840,6 +870,14 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_device_status(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_file_received(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_media_state(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_media_control(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_list(
+    ): Int
+    external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_result(
     ): Int
     external fun uniffi_sync_ffi_checksum_method_synceventcallback_on_error(
     ): Int
@@ -897,9 +935,15 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_file_bytes(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`transferId`: RustBuffer.ByValue,`fileName`: RustBuffer.ByValue,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_send_media_control(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_send_media_state(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_notification(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`notification`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_send_notification_reply(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`notificationId`: RustBuffer.ByValue,`replyText`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_sync_ffi_fn_method_syncdaemon_send_quick_action_request(`ptr`: Long,`peerDeviceId`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_sync_ffi_fn_method_syncdaemon_start_daemon(`ptr`: Long,`deviceId`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`bindAddr`: RustBuffer.ByValue,`callback`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1070,10 +1114,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_file_bytes() and 0xFFFF) != 5732) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_media_control() and 0xFFFF) != 55963) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_media_state() and 0xFFFF) != 9394) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_notification() and 0xFFFF) != 62924) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_notification_reply() and 0xFFFF) != 52888) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_send_quick_action_request() and 0xFFFF) != 41048) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_sync_ffi_checksum_method_syncdaemon_start_daemon() and 0xFFFF) != 640) {
@@ -1103,7 +1156,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_file_received() and 0xFFFF) != 28230) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_error() and 0xFFFF) != 12823) {
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_media_state() and 0xFFFF) != 25602) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_media_control() and 0xFFFF) != 56100) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_list() and 0xFFFF) != 21507) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_quick_action_result() and 0xFFFF) != 10871) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_sync_ffi_checksum_method_synceventcallback_on_error() and 0xFFFF) != 46121) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1609,6 +1674,16 @@ public interface SyncDaemonInterface {
     fun `sendFileBytes`(`peerDeviceId`: kotlin.String, `transferId`: kotlin.String, `fileName`: kotlin.String, `data`: kotlin.ByteArray): FfiFileAck
     
     /**
+     * Sends a media control command (including `AutoPauseCall` / `AutoResumeCall`) to the peer.
+     */
+    fun `sendMediaControl`(`peerDeviceId`: kotlin.String, `control`: FfiMediaControl)
+    
+    /**
+     * Publishes the phone's current media playback metadata to the peer.
+     */
+    fun `sendMediaState`(`peerDeviceId`: kotlin.String, `state`: FfiMediaState)
+    
+    /**
      * Forwards a notification over the peer's control stream.
      */
     fun `sendNotification`(`peerDeviceId`: kotlin.String, `notification`: FfiNotification)
@@ -1617,6 +1692,11 @@ public interface SyncDaemonInterface {
      * Sends an inline reply for `notification_id` over the peer's control stream.
      */
     fun `sendNotificationReply`(`peerDeviceId`: kotlin.String, `notificationId`: kotlin.String, `replyText`: kotlin.String)
+    
+    /**
+     * Requests execution of an allowlisted desktop quick-action tile.
+     */
+    fun `sendQuickActionRequest`(`peerDeviceId`: kotlin.String, `request`: FfiQuickActionRequest)
     
     /**
      * Starts the QUIC node on `bind_addr`, registers `callback`, and begins accepting
@@ -1991,6 +2071,42 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
 
     
     /**
+     * Sends a media control command (including `AutoPauseCall` / `AutoResumeCall`) to the peer.
+     */
+    @Throws(FfiSyncException::class)override fun `sendMediaControl`(`peerDeviceId`: kotlin.String, `control`: FfiMediaControl)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_send_media_control(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),
+        FfiConverterTypeFfiMediaControl.lower(`control`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Publishes the phone's current media playback metadata to the peer.
+     */
+    @Throws(FfiSyncException::class)override fun `sendMediaState`(`peerDeviceId`: kotlin.String, `state`: FfiMediaState)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_send_media_state(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),
+        FfiConverterTypeFfiMediaState.lower(`state`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Forwards a notification over the peer's control stream.
      */
     @Throws(FfiSyncException::class)override fun `sendNotification`(`peerDeviceId`: kotlin.String, `notification`: FfiNotification)
@@ -2021,6 +2137,24 @@ open class SyncDaemon: Disposable, AutoCloseable, SyncDaemonInterface
         FfiConverterString.lower(`peerDeviceId`),
         FfiConverterString.lower(`notificationId`),
         FfiConverterString.lower(`replyText`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Requests execution of an allowlisted desktop quick-action tile.
+     */
+    @Throws(FfiSyncException::class)override fun `sendQuickActionRequest`(`peerDeviceId`: kotlin.String, `request`: FfiQuickActionRequest)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(FfiSyncException) { _status ->
+    UniffiLib.uniffi_sync_ffi_fn_method_syncdaemon_send_quick_action_request(
+        it,
+        
+        FfiConverterString.lower(`peerDeviceId`),
+        FfiConverterTypeFfiQuickActionRequest.lower(`request`),_status)
 }
     }
     
@@ -2099,6 +2233,57 @@ public object FfiConverterTypeSyncDaemon: FfiConverter<SyncDaemon, Long> {
 
     override fun write(value: SyncDaemon, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+/**
+ * Per-application audio session volume on desktop (`AppVolume`).
+ */
+data class FfiAppVolume (
+    var `appId`: kotlin.String
+    , 
+    var `displayName`: kotlin.String
+    , 
+    var `volume0To100`: kotlin.UInt
+    , 
+    var `muted`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiAppVolume: FfiConverterRustBuffer<FfiAppVolume> {
+    override fun read(buf: ByteBuffer): FfiAppVolume {
+        return FfiAppVolume(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiAppVolume) = (
+            FfiConverterString.allocationSize(value.`appId`) +
+            FfiConverterString.allocationSize(value.`displayName`) +
+            FfiConverterUInt.allocationSize(value.`volume0To100`) +
+            FfiConverterBoolean.allocationSize(value.`muted`)
+    )
+
+    override fun write(value: FfiAppVolume, buf: ByteBuffer) {
+            FfiConverterString.write(value.`appId`, buf)
+            FfiConverterString.write(value.`displayName`, buf)
+            FfiConverterUInt.write(value.`volume0To100`, buf)
+            FfiConverterBoolean.write(value.`muted`, buf)
     }
 }
 
@@ -2247,6 +2432,138 @@ public object FfiConverterTypeFfiFileAck: FfiConverterRustBuffer<FfiFileAck> {
             FfiConverterBoolean.write(value.`accepted`, buf)
             FfiConverterULong.write(value.`nextOffset`, buf)
             FfiConverterString.write(value.`errorMessage`, buf)
+    }
+}
+
+
+
+/**
+ * Media control command (`MediaControl`).
+ */
+data class FfiMediaControl (
+    var `action`: FfiMediaAction
+    , 
+    var `seekMs`: kotlin.ULong
+    , 
+    var `appId`: kotlin.String
+    , 
+    var `volume0To100`: kotlin.UInt
+    , 
+    var `muted`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMediaControl: FfiConverterRustBuffer<FfiMediaControl> {
+    override fun read(buf: ByteBuffer): FfiMediaControl {
+        return FfiMediaControl(
+            FfiConverterTypeFfiMediaAction.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMediaControl) = (
+            FfiConverterTypeFfiMediaAction.allocationSize(value.`action`) +
+            FfiConverterULong.allocationSize(value.`seekMs`) +
+            FfiConverterString.allocationSize(value.`appId`) +
+            FfiConverterUInt.allocationSize(value.`volume0To100`) +
+            FfiConverterBoolean.allocationSize(value.`muted`)
+    )
+
+    override fun write(value: FfiMediaControl, buf: ByteBuffer) {
+            FfiConverterTypeFfiMediaAction.write(value.`action`, buf)
+            FfiConverterULong.write(value.`seekMs`, buf)
+            FfiConverterString.write(value.`appId`, buf)
+            FfiConverterUInt.write(value.`volume0To100`, buf)
+            FfiConverterBoolean.write(value.`muted`, buf)
+    }
+}
+
+
+
+/**
+ * Media playback state and optional album artwork (capped at 128 KB).
+ */
+data class FfiMediaState (
+    var `sourceApp`: kotlin.String
+    , 
+    var `title`: kotlin.String
+    , 
+    var `artist`: kotlin.String
+    , 
+    var `album`: kotlin.String
+    , 
+    var `positionMs`: kotlin.ULong
+    , 
+    var `durationMs`: kotlin.ULong
+    , 
+    var `isPlaying`: kotlin.Boolean
+    , 
+    var `artworkJpeg`: kotlin.ByteArray
+    , 
+    var `appVolumes`: List<FfiAppVolume>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMediaState: FfiConverterRustBuffer<FfiMediaState> {
+    override fun read(buf: ByteBuffer): FfiMediaState {
+        return FfiMediaState(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterByteArray.read(buf),
+            FfiConverterSequenceTypeFfiAppVolume.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiMediaState) = (
+            FfiConverterString.allocationSize(value.`sourceApp`) +
+            FfiConverterString.allocationSize(value.`title`) +
+            FfiConverterString.allocationSize(value.`artist`) +
+            FfiConverterString.allocationSize(value.`album`) +
+            FfiConverterULong.allocationSize(value.`positionMs`) +
+            FfiConverterULong.allocationSize(value.`durationMs`) +
+            FfiConverterBoolean.allocationSize(value.`isPlaying`) +
+            FfiConverterByteArray.allocationSize(value.`artworkJpeg`) +
+            FfiConverterSequenceTypeFfiAppVolume.allocationSize(value.`appVolumes`)
+    )
+
+    override fun write(value: FfiMediaState, buf: ByteBuffer) {
+            FfiConverterString.write(value.`sourceApp`, buf)
+            FfiConverterString.write(value.`title`, buf)
+            FfiConverterString.write(value.`artist`, buf)
+            FfiConverterString.write(value.`album`, buf)
+            FfiConverterULong.write(value.`positionMs`, buf)
+            FfiConverterULong.write(value.`durationMs`, buf)
+            FfiConverterBoolean.write(value.`isPlaying`, buf)
+            FfiConverterByteArray.write(value.`artworkJpeg`, buf)
+            FfiConverterSequenceTypeFfiAppVolume.write(value.`appVolumes`, buf)
     }
 }
 
@@ -2406,6 +2723,149 @@ public object FfiConverterTypeFfiPeerInfo: FfiConverterRustBuffer<FfiPeerInfo> {
 
 
 /**
+ * Allowlisted desktop quick-action tile descriptor (`QuickActionItem`).
+ */
+data class FfiQuickActionItem (
+    var `actionId`: kotlin.String
+    , 
+    var `label`: kotlin.String
+    , 
+    var `icon`: kotlin.String
+    , 
+    var `requiresConfirm`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiQuickActionItem: FfiConverterRustBuffer<FfiQuickActionItem> {
+    override fun read(buf: ByteBuffer): FfiQuickActionItem {
+        return FfiQuickActionItem(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiQuickActionItem) = (
+            FfiConverterString.allocationSize(value.`actionId`) +
+            FfiConverterString.allocationSize(value.`label`) +
+            FfiConverterString.allocationSize(value.`icon`) +
+            FfiConverterBoolean.allocationSize(value.`requiresConfirm`)
+    )
+
+    override fun write(value: FfiQuickActionItem, buf: ByteBuffer) {
+            FfiConverterString.write(value.`actionId`, buf)
+            FfiConverterString.write(value.`label`, buf)
+            FfiConverterString.write(value.`icon`, buf)
+            FfiConverterBoolean.write(value.`requiresConfirm`, buf)
+    }
+}
+
+
+
+/**
+ * Quick-action execution request (`QuickActionRequest`).
+ */
+data class FfiQuickActionRequest (
+    var `requestId`: kotlin.String
+    , 
+    var `actionId`: kotlin.String
+    , 
+    var `intValue`: kotlin.UInt?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiQuickActionRequest: FfiConverterRustBuffer<FfiQuickActionRequest> {
+    override fun read(buf: ByteBuffer): FfiQuickActionRequest {
+        return FfiQuickActionRequest(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiQuickActionRequest) = (
+            FfiConverterString.allocationSize(value.`requestId`) +
+            FfiConverterString.allocationSize(value.`actionId`) +
+            FfiConverterOptionalUInt.allocationSize(value.`intValue`)
+    )
+
+    override fun write(value: FfiQuickActionRequest, buf: ByteBuffer) {
+            FfiConverterString.write(value.`requestId`, buf)
+            FfiConverterString.write(value.`actionId`, buf)
+            FfiConverterOptionalUInt.write(value.`intValue`, buf)
+    }
+}
+
+
+
+/**
+ * Quick-action execution result (`QuickActionResult`).
+ */
+data class FfiQuickActionResult (
+    var `requestId`: kotlin.String
+    , 
+    var `ok`: kotlin.Boolean
+    , 
+    var `message`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiQuickActionResult: FfiConverterRustBuffer<FfiQuickActionResult> {
+    override fun read(buf: ByteBuffer): FfiQuickActionResult {
+        return FfiQuickActionResult(
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: FfiQuickActionResult) = (
+            FfiConverterString.allocationSize(value.`requestId`) +
+            FfiConverterBoolean.allocationSize(value.`ok`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: FfiQuickActionResult, buf: ByteBuffer) {
+            FfiConverterString.write(value.`requestId`, buf)
+            FfiConverterBoolean.write(value.`ok`, buf)
+            FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
+/**
  * Completed and SHA-256-verified file received over a `0x02` QUIC stream.
  */
 data class FfiReceivedFile (
@@ -2453,6 +2913,51 @@ public object FfiConverterTypeFfiReceivedFile: FfiConverterRustBuffer<FfiReceive
             FfiConverterByteArray.write(value.`data`, buf)
     }
 }
+
+
+
+/**
+ * Media control action (`MediaAction`).
+ */
+
+enum class FfiMediaAction {
+    
+    UNSPECIFIED,
+    PLAY,
+    PAUSE,
+    TOGGLE,
+    NEXT,
+    PREVIOUS,
+    SEEK,
+    SET_APP_VOLUME,
+    AUTO_PAUSE_CALL,
+    AUTO_RESUME_CALL;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeFfiMediaAction: FfiConverterRustBuffer<FfiMediaAction> {
+    override fun read(buf: ByteBuffer) = try {
+        FfiMediaAction.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: FfiMediaAction) = 4UL
+
+    override fun write(value: FfiMediaAction, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
 
 
 
@@ -2832,6 +3337,26 @@ public interface SyncEventCallback {
     fun `onFileReceived`(`peerId`: kotlin.String, `file`: FfiReceivedFile)
     
     /**
+     * Invoked when a remote peer publishes its current media playback state.
+     */
+    fun `onMediaState`(`peerId`: kotlin.String, `state`: FfiMediaState)
+    
+    /**
+     * Invoked when a remote peer sends a media control command.
+     */
+    fun `onMediaControl`(`peerId`: kotlin.String, `control`: FfiMediaControl)
+    
+    /**
+     * Invoked when the desktop advertises its allowlisted quick-action tiles.
+     */
+    fun `onQuickActionList`(`peerId`: kotlin.String, `actions`: List<FfiQuickActionItem>)
+    
+    /**
+     * Invoked when the desktop reports the result of a quick-action request.
+     */
+    fun `onQuickActionResult`(`peerId`: kotlin.String, `result`: FfiQuickActionResult)
+    
+    /**
      * Invoked when a background daemon task encounters a non-fatal transport/accept error.
      */
     fun `onError`(`reason`: kotlin.String)
@@ -2920,7 +3445,59 @@ internal object uniffiCallbackInterfaceSyncEventCallback {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod6 {
+    internal object `onMediaState`: UniffiCallbackInterfaceSyncEventCallbackMethod6 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`state`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onMediaState`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterTypeFfiMediaState.lift(`state`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onMediaControl`: UniffiCallbackInterfaceSyncEventCallbackMethod7 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`control`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onMediaControl`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterTypeFfiMediaControl.lift(`control`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onQuickActionList`: UniffiCallbackInterfaceSyncEventCallbackMethod8 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`actions`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onQuickActionList`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterSequenceTypeFfiQuickActionItem.lift(`actions`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onQuickActionResult`: UniffiCallbackInterfaceSyncEventCallbackMethod9 {
+        override fun callback(`uniffiHandle`: Long,`peerId`: RustBuffer.ByValue,`result`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onQuickActionResult`(
+                    FfiConverterString.lift(`peerId`),
+                    FfiConverterTypeFfiQuickActionResult.lift(`result`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onError`: UniffiCallbackInterfaceSyncEventCallbackMethod10 {
         override fun callback(`uniffiHandle`: Long,`reason`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeSyncEventCallback.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2954,6 +3531,10 @@ internal object uniffiCallbackInterfaceSyncEventCallback {
         `onClipboard`,
         `onDeviceStatus`,
         `onFileReceived`,
+        `onMediaState`,
+        `onMediaControl`,
+        `onQuickActionList`,
+        `onQuickActionResult`,
         `onError`,
     )
 
@@ -2970,6 +3551,66 @@ internal object uniffiCallbackInterfaceSyncEventCallback {
  * @suppress
  */
 public object FfiConverterTypeSyncEventCallback: FfiConverterCallbackInterface<SyncEventCallback>()
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiAppVolume: FfiConverterRustBuffer<List<FfiAppVolume>> {
+    override fun read(buf: ByteBuffer): List<FfiAppVolume> {
+        val len = buf.getInt()
+        return List<FfiAppVolume>(len) {
+            FfiConverterTypeFfiAppVolume.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiAppVolume>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiAppVolume.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiAppVolume>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiAppVolume.write(it, buf)
+        }
+    }
+}
 
 
 
@@ -2995,6 +3636,34 @@ public object FfiConverterSequenceTypeFfiPeerInfo: FfiConverterRustBuffer<List<F
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeFfiPeerInfo.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeFfiQuickActionItem: FfiConverterRustBuffer<List<FfiQuickActionItem>> {
+    override fun read(buf: ByteBuffer): List<FfiQuickActionItem> {
+        val len = buf.getInt()
+        return List<FfiQuickActionItem>(len) {
+            FfiConverterTypeFfiQuickActionItem.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<FfiQuickActionItem>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeFfiQuickActionItem.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<FfiQuickActionItem>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeFfiQuickActionItem.write(it, buf)
         }
     }
 }
