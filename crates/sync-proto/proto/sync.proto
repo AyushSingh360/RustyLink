@@ -17,6 +17,11 @@ message Envelope {
     FileOffer file_offer = 16;
     FileChunk file_chunk = 17;
     FileAck file_ack = 18;
+    MediaState media_state = 19;
+    MediaControl media_control = 20;
+    QuickActionList quick_action_list = 21;
+    QuickActionRequest quick_action_request = 22;
+    QuickActionResult quick_action_result = 23;
   }
 
   // Reserved for Tier 2/3 extensions (InputEvent, MediaState, FileBrowser, etc.).
@@ -100,6 +105,83 @@ message FileAck {
   bool accepted = 2;
   uint64 next_offset = 3;
   string error_message = 4;
+
+  reserved 50 to 99;
+}
+
+message AppVolume {
+  string app_id = 1;
+  string display_name = 2;
+  uint32 volume_0_to_100 = 3;
+  bool muted = 4;
+
+  reserved 50 to 99;
+}
+
+message MediaState {
+  string source_app = 1;
+  string title = 2;
+  string artist = 3;
+  string album = 4;
+  uint64 position_ms = 5;
+  uint64 duration_ms = 6;
+  bool is_playing = 7;
+  bytes artwork_jpeg = 8; // Capped at 128 KB (131,072 bytes) on wire
+  repeated AppVolume app_volumes = 9;
+
+  reserved 50 to 99;
+}
+
+enum MediaAction {
+  MEDIA_ACTION_UNSPECIFIED = 0;
+  PLAY = 1;
+  PAUSE = 2;
+  TOGGLE = 3;
+  NEXT = 4;
+  PREVIOUS = 5;
+  SEEK = 6;
+  SET_APP_VOLUME = 7;
+  AUTO_PAUSE_CALL = 8;
+  AUTO_RESUME_CALL = 9;
+}
+
+message MediaControl {
+  MediaAction action = 1;
+  uint64 seek_ms = 2;
+  string app_id = 3;
+  uint32 volume_0_to_100 = 4;
+  bool muted = 5;
+
+  reserved 50 to 99;
+}
+
+message QuickActionItem {
+  string action_id = 1;
+  string label = 2;
+  string icon = 3;
+  bool requires_confirm = 4;
+
+  reserved 50 to 99;
+}
+
+message QuickActionList {
+  repeated QuickActionItem actions = 1;
+
+  reserved 50 to 99;
+}
+
+message QuickActionRequest {
+  string request_id = 1;
+  string action_id = 2;
+  optional uint32 int_value = 3;
+
+  reserved 50 to 99;
+}
+
+message QuickActionResult {
+  string request_id = 1;
+  bool ok = 2;
+  string message = 3;
 
   reserved 50 to 99;
 }
