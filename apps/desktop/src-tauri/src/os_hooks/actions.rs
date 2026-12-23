@@ -378,24 +378,79 @@ fn set_master_volume(_level_0_to_100: u32) -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 fn set_brightness(level_0_to_100: u32) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const NO_PENDING: u32 = u32::MAX;
+    static IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    static PENDING_LEVEL: AtomicU32 = AtomicU32::new(NO_PENDING);
+
     let clamped = level_0_to_100.min(100);
-    if try_ddc_ci_brightness(clamped) {
-        return Ok(format!("Display brightness set to {clamped}% (DDC/CI)"));
+    if IN_FLIGHT
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        PENDING_LEVEL.store(clamped, Ordering::SeqCst);
+        return Ok(format!("Display brightness queued: {clamped}%"));
     }
-    // Fallback for internal laptop displays (eDP/WMI). `clamped` is strictly a validated u32 0..=100.
-    let script = format!(
-        "(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1).WmiSetBrightness(1, {clamped})"
-    );
-    let output = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .output()
-        .map_err(|e| format!("WMI brightness fallback failed: {e}"))?;
-    if output.status.success() {
-        Ok(format!("Display brightness set to {clamped}% (WMI)"))
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!("Unable to set brightness: {}", stderr.trim()))
+
+    struct InFlightGuard;
+    impl Drop for InFlightGuard {
+        fn drop(&mut self) {
+            IN_FLIGHT.store(false, Ordering::SeqCst);
+        }
     }
+    let _guard = InFlightGuard;
+
+    let mut target = clamped;
+    let mut last_result: Result<String, String>;
+
+    loop {
+        let script = format!(
+            "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{ Timeout = [uint32]1; Brightness = [byte]{target} }} | Out-Null"
+        );
+        let wmi_output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        last_result = match wmi_output {
+            Ok(out) if out.status.success() => {
+                Ok(format!("Display brightness set to {target}% (WMI)"))
+            }
+            Ok(out) => {
+                if try_ddc_ci_brightness(target) {
+                    Ok(format!("Display brightness set to {target}% (DDC/CI)"))
+                } else {
+                    let first_line = String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or("no supported WMI or DDC/CI monitor")
+                        .chars()
+                        .take(120)
+                        .collect::<String>();
+                    Err(format!("Unable to set brightness: {first_line}"))
+                }
+            }
+            Err(err) => {
+                if try_ddc_ci_brightness(target) {
+                    Ok(format!("Display brightness set to {target}% (DDC/CI)"))
+                } else {
+                    Err(format!("Unable to set brightness: {err}"))
+                }
+            }
+        };
+
+        let next = PENDING_LEVEL.swap(NO_PENDING, Ordering::SeqCst);
+        if next == NO_PENDING {
+            break;
+        }
+        target = next;
+    }
+
+    last_result
 }
 
 #[cfg(target_os = "windows")]
