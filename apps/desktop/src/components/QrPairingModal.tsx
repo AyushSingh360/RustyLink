@@ -1,6 +1,7 @@
 import { Check, Clock, Copy, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useMemo, useState } from "react";
+import { isTauriRuntime } from "../lib/tauriSync";
 import type { TofuQrPayload } from "../types/sync";
 
 interface QrPairingModalProps {
@@ -106,6 +107,12 @@ export function QrPairingModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {!isTauriRuntime() && (
+          <div className="mb-3 rounded-lg border border-accent-amber/40 bg-accent-amber/10 px-3 py-2 text-xs text-accent-amber">
+            Open the RustyLink desktop window from <code>npm run tauri dev</code> to generate a live pairing QR.
+          </div>
+        )}
 
         {error && (
           <div className="mb-3 rounded-lg border border-accent-rose/40 bg-accent-rose/10 px-3 py-2 text-xs text-accent-rose">
