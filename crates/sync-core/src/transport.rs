@@ -12,7 +12,7 @@ use crate::pairing::{
 };
 use crate::plugin::PluginRegistry;
 use crate::transfer::{receive_file_stream, send_file_stream, FileResumeStore};
-use crate::PROTOCOL_VERSION;
+use crate::{MAX_MEDIA_ARTWORK_BYTES, PROTOCOL_VERSION};
 use quinn::{
     ClientConfig, Connection, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig,
 };
@@ -23,8 +23,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use sync_proto::v1::{
-    envelope, ClipboardPayload, DeviceStatus, Envelope, FileAck, Handshake, Notification,
-    NotificationReply, Ping,
+    envelope, ClipboardPayload, DeviceStatus, Envelope, FileAck, Handshake, MediaControl,
+    MediaState, Notification, NotificationReply, Ping, QuickActionList, QuickActionRequest,
+    QuickActionResult,
 };
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, warn};
@@ -125,6 +126,48 @@ impl PeerSession {
     ) -> Result<FileAck, SyncError> {
         let (send, recv) = self.connection.open_bi().await?;
         send_file_stream(send, recv, transfer_id, file_name, data, 0).await
+    }
+
+    /// Sends a [`MediaState`] update, enforcing the 128 KB `artwork_jpeg` wire limit.
+    pub async fn send_media_state(&self, state: MediaState) -> Result<(), SyncError> {
+        if state.artwork_jpeg.len() > MAX_MEDIA_ARTWORK_BYTES {
+            return Err(SyncError::Protocol(format!(
+                "media artwork_jpeg size {} exceeds max {MAX_MEDIA_ARTWORK_BYTES}",
+                state.artwork_jpeg.len()
+            )));
+        }
+        self.send_control(envelope::Payload::MediaState(state))
+            .await
+    }
+
+    /// Sends a [`MediaControl`] command (play/pause/seek/app-volume/auto-pause).
+    pub async fn send_media_control(&self, control: MediaControl) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::MediaControl(control))
+            .await
+    }
+
+    /// Sends a [`QuickActionList`] advertising allowlisted desktop actions.
+    pub async fn send_quick_action_list(&self, list: QuickActionList) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::QuickActionList(list))
+            .await
+    }
+
+    /// Sends a [`QuickActionRequest`] targeting an allowlisted desktop action.
+    pub async fn send_quick_action_request(
+        &self,
+        request: QuickActionRequest,
+    ) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::QuickActionRequest(request))
+            .await
+    }
+
+    /// Sends a [`QuickActionResult`] back to the requesting peer.
+    pub async fn send_quick_action_result(
+        &self,
+        result: QuickActionResult,
+    ) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::QuickActionResult(result))
+            .await
     }
 
     /// Gracefully closes the underlying QUIC connection.
@@ -578,6 +621,50 @@ fn spawn_session_loops(
                                     }
                                 } else {
                                     debug!("dropped duplicate/invalid clipboard from {ctrl_peer}");
+                                }
+                            }
+                            envelope::Payload::MediaState(state) => {
+                                if state.artwork_jpeg.len() > MAX_MEDIA_ARTWORK_BYTES {
+                                    warn!(
+                                        "dropped MediaState from {ctrl_peer}: artwork_jpeg {} exceeds {MAX_MEDIA_ARTWORK_BYTES}",
+                                        state.artwork_jpeg.len()
+                                    );
+                                } else if let Err(err) =
+                                    ctrl_plugins.dispatch_media_state(&ctrl_peer, state).await
+                                {
+                                    warn!("media_state plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::MediaControl(control) => {
+                                if let Err(err) = ctrl_plugins
+                                    .dispatch_media_control(&ctrl_peer, control)
+                                    .await
+                                {
+                                    warn!("media_control plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::QuickActionList(list) => {
+                                if let Err(err) = ctrl_plugins
+                                    .dispatch_quick_action_list(&ctrl_peer, list)
+                                    .await
+                                {
+                                    warn!("quick_action_list plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::QuickActionRequest(req) => {
+                                if let Err(err) = ctrl_plugins
+                                    .dispatch_quick_action_request(&ctrl_peer, req)
+                                    .await
+                                {
+                                    warn!("quick_action_request plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::QuickActionResult(res) => {
+                                if let Err(err) = ctrl_plugins
+                                    .dispatch_quick_action_result(&ctrl_peer, res)
+                                    .await
+                                {
+                                    warn!("quick_action_result plugin error: {err}");
                                 }
                             }
                             _ => {
