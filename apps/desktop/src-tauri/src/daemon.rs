@@ -1,8 +1,14 @@
 //! Live `sync-core` daemon state, `SyncPlugin` event forwarder, and Tauri IPC commands.
 
+use crate::os_hooks::actions::{
+    build_quick_action_list, execute_quick_action, get_quick_actions_snapshot,
+    save_custom_actions_to_disk, CustomQuickAction, QuickActionsConfigSnapshot,
+};
 use crate::os_hooks::clipboard::{write_os_clipboard_text, ClipboardWatcher};
+use crate::os_hooks::media::{cap_artwork_jpeg, MediaService};
 use async_trait::async_trait;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -16,7 +22,10 @@ use sync_core::{
     SyncError, SyncNode, SyncPlugin, TofuQrPayload, DEFAULT_CLIPBOARD_DEBOUNCE, FILE_CHUNK_SIZE,
     MDNS_SERVICE_TYPE,
 };
-use sync_proto::v1::{ClipboardPayload, DeviceStatus, Notification, NotificationReply};
+use sync_proto::v1::{
+    ClipboardPayload, DeviceStatus, MediaControl, MediaState, Notification, NotificationReply,
+    QuickActionRequest,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
@@ -33,6 +42,39 @@ pub const EVT_CLIPBOARD: &str = "rustylink://clipboard";
 pub const EVT_TRANSFER_PROGRESS: &str = "rustylink://transfer-progress";
 pub const EVT_SYNC_PAUSED: &str = "rustylink://sync-paused";
 pub const EVT_PAIRING_COMPLETED: &str = "rustylink://pairing-completed";
+pub const EVT_PHONE_MEDIA_STATE: &str = "rustylink://phone-media-state";
+pub const EVT_PC_MEDIA_STATE: &str = "rustylink://pc-media-state";
+pub const EVT_QUICK_ACTION_RESULT: &str = "rustylink://quick-action-result";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppVolumePayload {
+    pub app_id: String,
+    pub display_name: String,
+    pub volume_0_to_100: u32,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaStatePayload {
+    pub source_app: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub is_playing: bool,
+    pub artwork_base64: Option<String>,
+    pub app_volumes: Vec<AppVolumePayload>,
+    pub paused_by_call: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuickActionResultEvent {
+    pub request_id: String,
+    pub action_id: String,
+    pub ok: bool,
+    pub message: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerConnectionEvent {
@@ -110,6 +152,8 @@ struct DesktopSyncPlugin {
     app: AppHandle,
     paused: Arc<AtomicBool>,
     peer_names: Arc<RwLock<HashMap<String, String>>>,
+    sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
+    media_service: Arc<MediaService>,
 }
 
 #[async_trait]
@@ -240,6 +284,80 @@ impl SyncPlugin for DesktopSyncPlugin {
         }
         Ok(())
     }
+
+    async fn on_media_state(&self, _peer_id: &str, state: MediaState) -> Result<(), SyncError> {
+        let payload = media_state_to_payload(&state, false);
+        let _ = self.app.emit(EVT_PHONE_MEDIA_STATE, payload);
+        Ok(())
+    }
+
+    async fn on_media_control(
+        &self,
+        _peer_id: &str,
+        control: MediaControl,
+    ) -> Result<(), SyncError> {
+        if let Err(err) = self.media_service.handle_media_control(control) {
+            warn!("incoming MediaControl failed: {err}");
+        }
+        let snap = self.media_service.snapshot();
+        let payload = media_state_to_payload(&snap, self.media_service.is_paused_by_call());
+        let _ = self.app.emit(EVT_PC_MEDIA_STATE, payload);
+        Ok(())
+    }
+
+    async fn on_quick_action_request(
+        &self,
+        peer_id: &str,
+        request: QuickActionRequest,
+    ) -> Result<(), SyncError> {
+        let action_id = request.action_id.clone();
+        let result = execute_quick_action(&request).await;
+        let _ = self.app.emit(
+            EVT_QUICK_ACTION_RESULT,
+            QuickActionResultEvent {
+                request_id: result.request_id.clone(),
+                action_id,
+                ok: result.ok,
+                message: result.message.clone(),
+            },
+        );
+        if let Some(session) = self.sessions.read().await.get(peer_id).cloned() {
+            if let Err(err) = session.send_quick_action_result(result).await {
+                warn!("failed to send QuickActionResult to {peer_id}: {err}");
+            }
+        }
+        Ok(())
+    }
+}
+
+fn media_state_to_payload(state: &MediaState, paused_by_call: bool) -> MediaStatePayload {
+    let capped = cap_artwork_jpeg(&state.artwork_jpeg);
+    let artwork_base64 = if capped.is_empty() {
+        None
+    } else {
+        Some(BASE64_STANDARD.encode(capped))
+    };
+    MediaStatePayload {
+        source_app: state.source_app.clone(),
+        title: state.title.clone(),
+        artist: state.artist.clone(),
+        album: state.album.clone(),
+        position_ms: state.position_ms,
+        duration_ms: state.duration_ms,
+        is_playing: state.is_playing,
+        artwork_base64,
+        app_volumes: state
+            .app_volumes
+            .iter()
+            .map(|v| AppVolumePayload {
+                app_id: v.app_id.clone(),
+                display_name: v.display_name.clone(),
+                volume_0_to_100: v.volume_0_to_100,
+                muted: v.muted,
+            })
+            .collect(),
+        paused_by_call,
+    }
 }
 
 /// Managed Tauri state owning the live `SyncNode`, mDNS advertiser, and OS clipboard watcher.
@@ -251,6 +369,7 @@ pub struct DaemonState {
     paused: Arc<AtomicBool>,
     active_transfers: Arc<RwLock<HashMap<String, AbortHandle>>>,
     clipboard_watcher: Mutex<Option<ClipboardWatcher>>,
+    media_service: Arc<MediaService>,
     transfer_seq: AtomicU64,
 }
 
@@ -266,16 +385,38 @@ impl DaemonState {
             .map_err(|e| e.to_string())?;
 
         let paused = Arc::new(AtomicBool::new(false));
-        let sessions = Arc::new(RwLock::new(HashMap::new()));
+        let sessions = Arc::new(RwLock::new(HashMap::<String, PeerSession>::new()));
         let peer_names = Arc::new(RwLock::new(HashMap::new()));
         let active_peer_id = Arc::new(RwLock::new(None));
         let active_transfers = Arc::new(RwLock::new(HashMap::new()));
+
+        let media_sessions = Arc::clone(&sessions);
+        let media_active = Arc::clone(&active_peer_id);
+        let media_app = app.clone();
+        let media_service = Arc::new(MediaService::start(move |state| {
+            let payload = media_state_to_payload(&state, false);
+            let _ = media_app.emit(EVT_PC_MEDIA_STATE, payload);
+            let sessions_ref = Arc::clone(&media_sessions);
+            let active_ref = Arc::clone(&media_active);
+            tauri::async_runtime::spawn(async move {
+                let target = active_ref.read().await.clone();
+                if let Some(peer_id) = target {
+                    if let Some(sess) = sessions_ref.read().await.get(&peer_id).cloned() {
+                        if let Err(err) = sess.send_media_state(state).await {
+                            warn!("failed to broadcast PC MediaState to {peer_id}: {err}");
+                        }
+                    }
+                }
+            });
+        }));
 
         let plugins = PluginRegistry::new();
         let plugin = Arc::new(DesktopSyncPlugin {
             app: app.clone(),
             paused: Arc::clone(&paused),
             peer_names: Arc::clone(&peer_names),
+            sessions: Arc::clone(&sessions),
+            media_service: Arc::clone(&media_service),
         });
 
         let node = tauri::async_runtime::block_on(async {
@@ -329,6 +470,7 @@ impl DaemonState {
         let accept_sessions = Arc::clone(&sessions);
         let accept_names = Arc::clone(&peer_names);
         let accept_active = Arc::clone(&active_peer_id);
+        let accept_media = Arc::clone(&media_service);
         let accept_app = app.clone();
         tauri::async_runtime::spawn(async move {
             loop {
@@ -340,6 +482,7 @@ impl DaemonState {
                         info!("TOFU handshake succeeded for peer '{peer_name}' ({peer_id}, {peer_fp})");
                         accept_node.close_pairing_window();
 
+                        let session_for_init = session.clone();
                         {
                             let mut map = accept_sessions.write().await;
                             if let Some(prev) = map.insert(peer_id.clone(), session) {
@@ -355,6 +498,20 @@ impl DaemonState {
                         {
                             *accept_active.write().await = Some(peer_id.clone());
                         }
+
+                        // Advertise allowlisted quick actions and current PC media state on peer connect.
+                        let init_media = accept_media.snapshot();
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(err) = session_for_init
+                                .send_quick_action_list(build_quick_action_list())
+                                .await
+                            {
+                                warn!("failed to send initial QuickActionList: {err}");
+                            }
+                            if let Err(err) = session_for_init.send_media_state(init_media).await {
+                                warn!("failed to send initial PC MediaState: {err}");
+                            }
+                        });
 
                         let evt = PeerConnectionEvent {
                             connected: true,
@@ -438,6 +595,7 @@ impl DaemonState {
             paused,
             active_transfers,
             clipboard_watcher: Mutex::new(Some(watcher)),
+            media_service,
             transfer_seq: AtomicU64::new(1),
         })
     }
@@ -824,6 +982,105 @@ pub async fn disconnect_peer(
         },
     );
     Ok(())
+}
+
+#[tauri::command]
+pub async fn send_phone_media_control(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+    action: i32,
+    seek_ms: Option<u64>,
+    app_id: Option<String>,
+    volume_0_to_100: Option<u32>,
+    muted: Option<bool>,
+) -> Result<(), String> {
+    let session = state.resolve_session(peer_id).await?;
+    session
+        .send_media_control(MediaControl {
+            action,
+            seek_ms: seek_ms.unwrap_or(0),
+            app_id: app_id.unwrap_or_default(),
+            volume_0_to_100: volume_0_to_100.unwrap_or(100),
+            muted: muted.unwrap_or(false),
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn control_pc_media(
+    app: AppHandle,
+    state: State<'_, DaemonState>,
+    action: i32,
+    seek_ms: Option<u64>,
+    app_id: Option<String>,
+    volume_0_to_100: Option<u32>,
+    muted: Option<bool>,
+) -> Result<MediaStatePayload, String> {
+    state.media_service.handle_media_control(MediaControl {
+        action,
+        seek_ms: seek_ms.unwrap_or(0),
+        app_id: app_id.unwrap_or_default(),
+        volume_0_to_100: volume_0_to_100.unwrap_or(100),
+        muted: muted.unwrap_or(false),
+    })?;
+    let snap = state.media_service.snapshot();
+    let payload = media_state_to_payload(&snap, state.media_service.is_paused_by_call());
+    let _ = app.emit(EVT_PC_MEDIA_STATE, &payload);
+    Ok(payload)
+}
+
+#[tauri::command]
+pub async fn get_pc_media_state(
+    state: State<'_, DaemonState>,
+) -> Result<MediaStatePayload, String> {
+    let snap = state.media_service.snapshot();
+    Ok(media_state_to_payload(
+        &snap,
+        state.media_service.is_paused_by_call(),
+    ))
+}
+
+#[tauri::command]
+pub async fn get_quick_actions() -> Result<QuickActionsConfigSnapshot, String> {
+    Ok(get_quick_actions_snapshot())
+}
+
+#[tauri::command]
+pub async fn save_custom_actions(
+    state: State<'_, DaemonState>,
+    actions: Vec<CustomQuickAction>,
+) -> Result<QuickActionsConfigSnapshot, String> {
+    let _saved = save_custom_actions_to_disk(actions)?;
+    let list = build_quick_action_list();
+    let sessions: Vec<PeerSession> = state.sessions.read().await.values().cloned().collect();
+    for session in sessions {
+        let _ = session.send_quick_action_list(list.clone()).await;
+    }
+    Ok(get_quick_actions_snapshot())
+}
+
+#[tauri::command]
+pub async fn run_quick_action_local(
+    app: AppHandle,
+    action_id: String,
+    int_value: Option<u32>,
+) -> Result<QuickActionResultEvent, String> {
+    let req_id = format!("local-{}", now_millis());
+    let res = execute_quick_action(&QuickActionRequest {
+        request_id: req_id,
+        action_id: action_id.clone(),
+        int_value,
+    })
+    .await;
+    let evt = QuickActionResultEvent {
+        request_id: res.request_id,
+        action_id,
+        ok: res.ok,
+        message: res.message,
+    };
+    let _ = app.emit(EVT_QUICK_ACTION_RESULT, &evt);
+    Ok(evt)
 }
 
 fn generate_csprng_pin() -> Result<String, String> {
