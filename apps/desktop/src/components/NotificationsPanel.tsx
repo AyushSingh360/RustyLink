@@ -28,7 +28,7 @@ export function NotificationsPanel({
   return (
     <section
       aria-label="Phone Notifications"
-      className="glass-panel relative z-10 flex min-h-0 flex-1 flex-col p-4"
+      className="glass-panel relative z-10 flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden p-4"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -64,16 +64,16 @@ export function NotificationsPanel({
                     <div className="glass-pill flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-[11px] font-semibold text-accent-primary">
                       {item.monogram}
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-ink-primary">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold text-ink-primary">
                           {item.title}
                         </span>
-                        <span className="text-[11px] text-ink-muted">
+                        <span className="truncate text-[11px] text-ink-muted">
                           {item.app_name} · {item.timestampLabel}
                         </span>
                       </div>
-                      <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                      <p className="mt-1 break-words text-xs leading-relaxed text-ink-secondary">
                         {item.body}
                       </p>
                     </div>

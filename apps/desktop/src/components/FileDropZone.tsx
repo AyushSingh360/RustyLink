@@ -37,12 +37,12 @@ export function FileDropZone({
   return (
     <section
       aria-label="Resumable File Drop"
-      className="glass-panel relative z-10 flex min-h-0 flex-1 flex-col gap-3 p-4"
+      className="glass-panel relative z-10 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <FileUp className="h-4 w-4 text-accent-primary" />
-          <h2 className="text-sm font-semibold text-ink-primary">File Drop</h2>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <FileUp className="h-4 w-4 shrink-0 text-accent-primary" />
+          <h2 className="truncate text-sm font-semibold text-ink-primary">File Drop</h2>
           <span className="glass-pill rounded-full px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
             64 KB chunks · Stream 0x02
           </span>
@@ -160,12 +160,12 @@ export function FileDropZone({
                   />
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
-                  <span>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-ink-muted">
+                  <span className="min-w-0">
                     {doneChunks} / {totalChunks} chunks (64 KB) ·{" "}
                     {formatBytes(tx.bytes_transferred)} / {formatBytes(tx.total_size)}
                   </span>
-                  <span>
+                  <span className="min-w-0 break-all">
                     {tx.status === "completed"
                       ? tx.saved_path
                         ? `Saved: ${tx.saved_path}`

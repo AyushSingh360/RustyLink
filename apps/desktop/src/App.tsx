@@ -33,6 +33,7 @@ import {
   closeAppWindow,
   minimizeAppWindow,
   queryIsMaximized,
+  subscribeToWindowResized,
   toggleMaximizeAppWindow,
 } from "./lib/tauriWindow";
 import type {
@@ -158,7 +159,11 @@ export function App() {
   }, [errorBanner]);
 
   useEffect(() => {
+    let unlistenResize: (() => void) | undefined;
     void queryIsMaximized().then(setIsMaximized);
+    void subscribeToWindowResized(setIsMaximized).then((unlisten) => {
+      unlistenResize = unlisten;
+    });
     void refreshSnapshot();
     void getPcMediaStateIpc().then((m) => {
       if (m) setPcMedia(m);
@@ -166,6 +171,9 @@ export function App() {
     void getQuickActionsIpc().then((cfg) => {
       if (cfg) setQuickActionsConfig(cfg);
     });
+    return () => {
+      unlistenResize?.();
+    };
   }, [refreshSnapshot]);
 
   const handleQueueFiles = useCallback(
@@ -454,7 +462,11 @@ export function App() {
   };
 
   return (
-    <div className="glass-shell flex h-full w-full flex-col">
+    <div
+      className={`glass-shell flex h-screen w-full flex-col overflow-hidden ${
+        isMaximized ? "rounded-none border-0" : ""
+      }`}
+    >
       {/* Subtle SVG fractal noise overlay preventing gradient banding */}
       <div className="glass-noise-overlay" aria-hidden="true" />
 
@@ -470,71 +482,81 @@ export function App() {
         onClose={() => void closeAppWindow()}
       />
 
-      <main className="relative z-10 flex min-h-0 min-w-0 w-full flex-1 flex-col gap-3.5 overflow-x-hidden p-4">
-        {errorBanner && (
-          <div className="flex w-full min-w-0 items-start justify-between gap-3 rounded-xl border border-accent-rose/40 bg-accent-rose/15 px-3 py-2 text-xs text-accent-rose">
-            <span className="max-h-20 min-w-0 flex-1 overflow-y-auto whitespace-normal break-words">
-              {errorBanner}
-            </span>
-            <button
-              type="button"
-              onClick={() => setErrorBanner(null)}
-              className="shrink-0 underline"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
+      <main className="glass-scroll relative z-10 min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden">
+        <div className="mx-auto w-full max-w-[1360px] space-y-4 px-5 py-4">
+          {errorBanner && (
+            <div className="flex w-full min-w-0 items-start justify-between gap-3 rounded-xl border border-accent-rose/40 bg-accent-rose/15 px-3 py-2 text-xs text-accent-rose">
+              <span className="max-h-20 min-w-0 flex-1 overflow-y-auto whitespace-normal break-words">
+                {errorBanner}
+              </span>
+              <button
+                type="button"
+                onClick={() => setErrorBanner(null)}
+                className="shrink-0 underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
-        <DeviceHud
-          device={device}
-          onTogglePauseSync={() => void handleTogglePauseSync()}
-          onDisconnect={() => void handleDisconnect()}
-          onOpenQrModal={() => void handleOpenQrModal()}
-          onOpenMirrorModal={() => setMirrorModalOpen(true)}
-        />
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-12">
+              <DeviceHud
+                device={device}
+                onTogglePauseSync={() => void handleTogglePauseSync()}
+                onDisconnect={() => void handleDisconnect()}
+                onOpenQrModal={() => void handleOpenQrModal()}
+                onOpenMirrorModal={() => setMirrorModalOpen(true)}
+              />
+            </div>
 
-        <div className="grid min-h-0 min-w-0 w-full flex-1 grid-cols-1 gap-3.5 overflow-x-hidden overflow-y-auto glass-scroll lg:grid-cols-[1.15fr_1fr]">
-          <div className="flex min-h-0 min-w-0 w-full flex-col gap-3.5">
-            <NotificationsPanel
-              notifications={notifications}
-              onSendReply={(id, text) => void handleSendReply(id, text)}
-              onDismiss={handleDismissNotification}
-            />
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-7">
+              <NotificationsPanel
+                notifications={notifications}
+                onSendReply={(id, text) => void handleSendReply(id, text)}
+                onDismiss={handleDismissNotification}
+              />
+            </div>
 
-            <MediaCard
-              connected={device.connected}
-              phoneMedia={phoneMedia}
-              pcMedia={pcMedia}
-              onControlPhone={(action, opts) => void handleControlPhoneMedia(action, opts)}
-              onControlPc={(action, opts) => void handleControlPcMedia(action, opts)}
-            />
-          </div>
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-5">
+              <ClipboardPanel
+                clipboard={clipboard}
+                connected={device.connected}
+                paused={device.paused}
+                onSendText={(text) => void handleSendClipboardText(text)}
+              />
+            </div>
 
-          <div className="flex min-h-0 min-w-0 w-full flex-col gap-3.5">
-            <ClipboardPanel
-              clipboard={clipboard}
-              connected={device.connected}
-              paused={device.paused}
-              onSendText={(text) => void handleSendClipboardText(text)}
-            />
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-6">
+              <MediaCard
+                connected={device.connected}
+                phoneMedia={phoneMedia}
+                pcMedia={pcMedia}
+                onControlPhone={(action, opts) => void handleControlPhoneMedia(action, opts)}
+                onControlPc={(action, opts) => void handleControlPcMedia(action, opts)}
+              />
+            </div>
 
-            <QuickActionsPanel
-              config={quickActionsConfig}
-              lastResult={lastQuickActionResult}
-              onRunAction={(id, val) => void handleRunQuickAction(id, val)}
-              onSaveCustomActions={handleSaveCustomActions}
-            />
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-6">
+              <QuickActionsPanel
+                config={quickActionsConfig}
+                lastResult={lastQuickActionResult}
+                onRunAction={(id, val) => void handleRunQuickAction(id, val)}
+                onSaveCustomActions={handleSaveCustomActions}
+              />
+            </div>
 
-            <FileDropZone
-              transfers={transfers}
-              peerName={device.deviceName}
-              connected={device.connected}
-              isDragging={isDraggingFiles}
-              onBrowseFiles={() => void handleBrowseFiles()}
-              onCancelTransfer={(id) => void handleCancelTransfer(id)}
-              onClearCompleted={handleClearCompletedTransfers}
-            />
+            <div className="flex min-w-0 w-full flex-col overflow-hidden lg:col-span-12">
+              <FileDropZone
+                transfers={transfers}
+                peerName={device.deviceName}
+                connected={device.connected}
+                isDragging={isDraggingFiles}
+                onBrowseFiles={() => void handleBrowseFiles()}
+                onCancelTransfer={(id) => void handleCancelTransfer(id)}
+                onClearCompleted={handleClearCompletedTransfers}
+              />
+            </div>
           </div>
         </div>
       </main>

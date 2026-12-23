@@ -32,17 +32,17 @@ export function DeviceHud({
   return (
     <section
       aria-label="Device HUD"
-      className="glass-panel relative z-10 flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between"
+      className="glass-panel relative z-10 flex w-full min-w-0 flex-wrap items-center justify-between gap-3 overflow-hidden p-4"
     >
       {/* Device Identity & Battery Telemetry */}
-      <div className="flex flex-wrap items-center gap-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-4">
         <div className="glass-item flex h-12 w-12 shrink-0 items-center justify-center">
           <Smartphone className="h-6 w-6 text-accent-primary" />
         </div>
 
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-base font-semibold tracking-tight text-ink-primary">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <h1 className="min-w-0 truncate text-base font-semibold tracking-tight text-ink-primary">
               {device.deviceName}
             </h1>
             <span
@@ -99,29 +99,29 @@ export function DeviceHud({
       </div>
 
       {/* mDNS & Ed25519 TOFU Verification Status */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="glass-item flex flex-col gap-0.5 px-3 py-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="glass-item flex min-w-0 max-w-full flex-col gap-0.5 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-            <Radio className="h-3 w-3 text-accent-primary" />
+            <Radio className="h-3 w-3 shrink-0 text-accent-primary" />
             <span>mDNS Discovery</span>
           </div>
-          <div className="font-mono text-[11px] text-ink-primary">
+          <div className="truncate font-mono text-[11px] text-ink-primary">
             {device.mdnsService} ({device.peerAddress})
           </div>
         </div>
 
-        <div className="glass-item flex flex-col gap-0.5 px-3 py-2">
+        <div className="glass-item flex min-w-0 max-w-full flex-col gap-0.5 px-3 py-2">
           <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
-            <ShieldCheck className="h-3 w-3 text-accent-emerald" />
+            <ShieldCheck className="h-3 w-3 shrink-0 text-accent-emerald" />
             <span>Ed25519 TOFU Pin</span>
           </div>
-          <div className="font-mono text-[11px] text-ink-primary">
+          <div className="truncate font-mono text-[11px] text-ink-primary">
             {device.tofuVerified ? "Pinned · " : "Local · "}
             {truncateDigest(device.certFingerprint, 14, 6)}
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={onTogglePauseSync}

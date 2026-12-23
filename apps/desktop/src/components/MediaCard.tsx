@@ -56,7 +56,10 @@ export function MediaCard({
   };
 
   return (
-    <section aria-label="Media Sync" className="glass-panel relative z-10 flex flex-col gap-3 p-4">
+    <section
+      aria-label="Media Sync"
+      className="glass-panel relative z-10 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Disc3 className="h-4 w-4 text-accent-primary" />
@@ -161,8 +164,8 @@ export function MediaCard({
 
       {/* Seek Scrubber */}
       {durationMs > 0 && (
-        <div className="flex items-center gap-2 text-[11px] text-ink-muted">
-          <span className="w-9 font-mono">{formatMs(positionMs)}</span>
+        <div className="flex min-w-0 items-center gap-2 text-[11px] text-ink-muted">
+          <span className="w-9 shrink-0 font-mono">{formatMs(positionMs)}</span>
           <input
             type="range"
             min={0}
@@ -170,17 +173,17 @@ export function MediaCard({
             value={Math.min(positionMs, durationMs)}
             disabled={!canControl}
             onChange={(e) => handleAction(MediaActionCode.SEEK, Number(e.target.value))}
-            className="h-1 flex-1 cursor-pointer accent-sky-400 disabled:opacity-40"
+            className="h-1 min-w-0 flex-1 cursor-pointer accent-sky-400 disabled:opacity-40"
           />
-          <span className="w-9 text-right font-mono">{formatMs(durationMs)}</span>
+          <span className="w-9 shrink-0 text-right font-mono">{formatMs(durationMs)}</span>
         </div>
       )}
 
       {/* Per-App WASAPI Volume Mixer (PC Mirror) */}
       {target === "pc" && pcMedia && pcMedia.app_volumes.length > 0 && (
-        <div className="flex max-h-28 flex-col gap-1.5 overflow-y-auto glass-scroll pr-1">
+        <div className="glass-scroll flex max-h-28 min-w-0 flex-col gap-1.5 overflow-y-auto pr-1">
           {pcMedia.app_volumes.map((appVol) => (
-            <div key={appVol.app_id} className="flex items-center gap-2 text-[11px]">
+            <div key={appVol.app_id} className="flex min-w-0 items-center gap-2 text-[11px]">
               <button
                 type="button"
                 onClick={() =>
@@ -199,7 +202,9 @@ export function MediaCard({
                   <Volume2 className="h-3 w-3 text-accent-primary" />
                 )}
               </button>
-              <span className="w-24 truncate text-ink-secondary">{appVol.display_name}</span>
+              <span className="w-24 shrink-0 truncate text-ink-secondary">
+                {appVol.display_name}
+              </span>
               <input
                 type="range"
                 min={0}
@@ -212,9 +217,9 @@ export function MediaCard({
                     muted: appVol.muted,
                   })
                 }
-                className="h-1 flex-1 cursor-pointer accent-sky-400"
+                className="h-1 min-w-0 flex-1 cursor-pointer accent-sky-400"
               />
-              <span className="w-8 text-right font-mono text-ink-muted">
+              <span className="w-8 shrink-0 text-right font-mono text-ink-muted">
                 {appVol.volume_0_to_100}%
               </span>
             </div>

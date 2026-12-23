@@ -40,20 +40,23 @@ export function ClipboardPanel({
   };
 
   return (
-    <section aria-label="Clipboard Sync" className="glass-panel relative z-10 flex flex-col gap-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Clipboard className="h-4 w-4 text-accent-primary" />
-          <h2 className="text-sm font-semibold text-ink-primary">Clipboard</h2>
+    <section
+      aria-label="Clipboard Sync"
+      className="glass-panel relative z-10 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4"
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <Clipboard className="h-4 w-4 shrink-0 text-accent-primary" />
+          <h2 className="truncate text-sm font-semibold text-ink-primary">Clipboard</h2>
         </div>
 
         {/* SHA-256 Loop-Guard Badge */}
         <span
           title="Prevents infinite PC-Phone clipboard echo loops via SHA-256 deduplication"
-          className="glass-pill-emerald inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-accent-emerald"
+          className="glass-pill-emerald inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium text-accent-emerald"
         >
-          <ShieldCheck className="h-3.5 w-3.5" />
-          <span>
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">
             {paused
               ? "Sync Paused"
               : `SHA-256 Loop Guard · ${clipboard.debounceSeconds}s`}
@@ -62,9 +65,9 @@ export function ClipboardPanel({
       </div>
 
       {/* Synced Payload Card */}
-      <div className="glass-item flex flex-col gap-2 p-3">
-        <div className="flex items-center justify-between gap-2 text-[11px] text-ink-muted">
-          <span>
+      <div className="glass-item flex min-w-0 flex-1 flex-col gap-2 p-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+          <span className="min-w-0 truncate">
             From <strong className="font-medium text-ink-secondary">{clipboard.sourceDeviceName}</strong> ·{" "}
             {clipboard.mime_type} · {clipboard.updatedAtLabel}
           </span>
@@ -92,13 +95,13 @@ export function ClipboardPanel({
           {clipboard.text || "Copy text on desktop or phone to sync automatically."}
         </p>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-glass-subtle pt-2 text-[11px]">
-          <span className="font-mono text-ink-muted">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-glass-subtle pt-2 text-[11px]">
+          <span className="min-w-0 truncate font-mono text-ink-muted">
             {clipboard.sha256
               ? `sha256:${truncateDigest(clipboard.sha256, 14, 8)}`
               : "sha256:—"}
           </span>
-          <span className="truncate text-ink-muted">{clipboard.lastEventNote}</span>
+          <span className="min-w-0 truncate text-ink-muted">{clipboard.lastEventNote}</span>
         </div>
       </div>
 

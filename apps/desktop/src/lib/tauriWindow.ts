@@ -34,6 +34,24 @@ export async function queryIsMaximized(): Promise<boolean> {
   }
 }
 
+export async function subscribeToWindowResized(
+  onResized: (isMaximized: boolean) => void
+): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const appWindow = getCurrentWindow();
+    const unlisten = await appWindow.onResized(() => {
+      void appWindow
+        .isMaximized()
+        .then(onResized)
+        .catch(() => {});
+    });
+    return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
 export async function closeAppWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   try {

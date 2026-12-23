@@ -135,7 +135,7 @@ export function QuickActionsPanel({
   return (
     <section
       aria-label="PC Quick Actions"
-      className="glass-panel relative z-10 flex w-full min-w-0 flex-col gap-3 overflow-hidden p-4"
+      className="glass-panel relative z-10 flex min-h-0 w-full min-w-0 flex-1 flex-col gap-3 overflow-hidden p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -288,34 +288,34 @@ export function QuickActionsPanel({
             </div>
           )}
 
-          <form onSubmit={handleAddCustom} className="grid grid-cols-2 gap-1.5 text-xs">
+          <form onSubmit={handleAddCustom} className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2">
             <input
               type="text"
               value={newId}
               onChange={(e) => setNewId(e.target.value)}
               placeholder="action_id (e.g. open_code)"
-              className="glass-input rounded-md px-2 py-1 text-[11px]"
+              className="glass-input min-w-0 w-full rounded-md px-2 py-1 text-[11px]"
             />
             <input
               type="text"
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
               placeholder="Label (e.g. Open VS Code)"
-              className="glass-input rounded-md px-2 py-1 text-[11px]"
+              className="glass-input min-w-0 w-full rounded-md px-2 py-1 text-[11px]"
             />
             <input
               type="text"
               value={newProgram}
               onChange={(e) => setNewProgram(e.target.value)}
               placeholder="Program path (e.g. code.cmd)"
-              className="glass-input rounded-md px-2 py-1 text-[11px]"
+              className="glass-input min-w-0 w-full rounded-md px-2 py-1 text-[11px]"
             />
             <input
               type="text"
               value={newArgs}
               onChange={(e) => setNewArgs(e.target.value)}
               placeholder="Args (space-separated)"
-              className="glass-input rounded-md px-2 py-1 text-[11px]"
+              className="glass-input min-w-0 w-full rounded-md px-2 py-1 text-[11px]"
             />
             <label className="col-span-1 flex items-center gap-1.5 text-[11px] text-ink-secondary">
               <input
