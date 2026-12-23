@@ -12,7 +12,7 @@ import {
   VolumeX,
   Zap,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type {
   CustomQuickAction,
   QuickActionResultEvent,
@@ -53,6 +53,35 @@ export function QuickActionsPanel({
   const [volumeLevel, setVolumeLevel] = useState(65);
   const [brightnessLevel, setBrightnessLevel] = useState(75);
   const [saving, setSaving] = useState(false);
+  const brightnessTimerRef = useRef<number | null>(null);
+  const lastSentBrightnessRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (brightnessTimerRef.current !== null) {
+        window.clearTimeout(brightnessTimerRef.current);
+      }
+    };
+  }, []);
+
+  const flushBrightness = (val: number) => {
+    if (brightnessTimerRef.current !== null) {
+      window.clearTimeout(brightnessTimerRef.current);
+      brightnessTimerRef.current = null;
+    }
+    if (lastSentBrightnessRef.current === val) return;
+    lastSentBrightnessRef.current = val;
+    onRunAction("set_brightness", val);
+  };
+
+  const scheduleBrightness = (val: number) => {
+    if (brightnessTimerRef.current !== null) {
+      window.clearTimeout(brightnessTimerRef.current);
+    }
+    brightnessTimerRef.current = window.setTimeout(() => {
+      flushBrightness(val);
+    }, 150);
+  };
 
   const [newId, setNewId] = useState("");
   const [newLabel, setNewLabel] = useState("");
@@ -106,7 +135,7 @@ export function QuickActionsPanel({
   return (
     <section
       aria-label="PC Quick Actions"
-      className="glass-panel relative z-10 flex flex-col gap-3 p-4"
+      className="glass-panel relative z-10 flex w-full min-w-0 flex-col gap-3 overflow-hidden p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -157,57 +186,66 @@ export function QuickActionsPanel({
       </div>
 
       {/* Master Volume & Brightness Sliders */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <div className="glass-item flex items-center gap-2 px-2.5 py-1.5 text-[11px]">
+      <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="glass-item flex w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-[11px]">
           <Volume2 className="h-3.5 w-3.5 shrink-0 text-accent-primary" />
           <input
             type="range"
             min={0}
             max={100}
             value={volumeLevel}
+            aria-label="Master Volume"
             onChange={(e) => {
               const val = Number(e.target.value);
               setVolumeLevel(val);
               onRunAction("set_volume", val);
             }}
-            className="h-1 flex-1 cursor-pointer accent-sky-400"
+            className="h-1.5 w-full min-w-0 flex-1 cursor-pointer accent-sky-400"
           />
-          <span className="w-8 text-right font-mono text-ink-muted">{volumeLevel}%</span>
+          <span className="w-9 shrink-0 text-right font-mono text-ink-muted">
+            {volumeLevel}%
+          </span>
         </div>
 
-        <div className="glass-item flex items-center gap-2 px-2.5 py-1.5 text-[11px]">
+        <div className="glass-item flex w-full min-w-0 items-center gap-2 px-2.5 py-1.5 text-[11px]">
           <Sun className="h-3.5 w-3.5 shrink-0 text-accent-amber" />
           <input
             type="range"
             min={0}
             max={100}
             value={brightnessLevel}
+            aria-label="Display Brightness"
             onChange={(e) => {
               const val = Number(e.target.value);
               setBrightnessLevel(val);
-              onRunAction("set_brightness", val);
+              scheduleBrightness(val);
             }}
-            className="h-1 flex-1 cursor-pointer accent-amber-400"
+            onPointerUp={() => flushBrightness(brightnessLevel)}
+            onMouseUp={() => flushBrightness(brightnessLevel)}
+            onKeyUp={() => flushBrightness(brightnessLevel)}
+            className="h-1.5 w-full min-w-0 flex-1 cursor-pointer accent-amber-400"
           />
-          <span className="w-8 text-right font-mono text-ink-muted">{brightnessLevel}%</span>
+          <span className="w-9 shrink-0 text-right font-mono text-ink-muted">
+            {brightnessLevel}%
+          </span>
         </div>
       </div>
 
       {/* Last Execution Status */}
       {lastResult && (
         <div
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] ${
+          className={`flex w-full min-w-0 items-start gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] ${
             lastResult.ok
               ? "glass-pill-emerald text-accent-emerald"
               : "glass-pill-amber text-accent-amber"
           }`}
         >
           {lastResult.ok ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           ) : (
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+            <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           )}
-          <span className="truncate">
+          <span className="min-w-0 flex-1 whitespace-normal break-words">
             <strong>{lastResult.action_id}:</strong> {lastResult.message}
           </span>
         </div>
