@@ -6,13 +6,19 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import dev.rustylink.android.domain.AppVolumeInfo
 import dev.rustylink.android.domain.ClipboardEntry
 import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
+import dev.rustylink.android.domain.MediaActionType
+import dev.rustylink.android.domain.MediaControlCommand
+import dev.rustylink.android.domain.MediaPlaybackState
 import dev.rustylink.android.domain.NotificationReplyEvent
 import dev.rustylink.android.domain.PairingQrPayload
 import dev.rustylink.android.domain.PeerDevice
 import dev.rustylink.android.domain.PhoneNotification
+import dev.rustylink.android.domain.QuickActionItemModel
+import dev.rustylink.android.domain.QuickActionResultEvent
 import dev.rustylink.android.domain.SyncRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,11 +33,18 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import uniffi.sync_ffi.FfiAppVolume
 import uniffi.sync_ffi.FfiClipboardPayload
 import uniffi.sync_ffi.FfiDeviceStatus
+import uniffi.sync_ffi.FfiMediaAction
+import uniffi.sync_ffi.FfiMediaControl
+import uniffi.sync_ffi.FfiMediaState
 import uniffi.sync_ffi.FfiNotification
 import uniffi.sync_ffi.FfiNotificationReply
 import uniffi.sync_ffi.FfiPeerInfo
+import uniffi.sync_ffi.FfiQuickActionItem
+import uniffi.sync_ffi.FfiQuickActionRequest
+import uniffi.sync_ffi.FfiQuickActionResult
 import uniffi.sync_ffi.FfiReceivedFile
 import uniffi.sync_ffi.SyncDaemon
 import uniffi.sync_ffi.SyncEventCallback
@@ -47,6 +60,7 @@ class SyncRepositoryImpl(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
     private val daemon = SyncDaemon()
+    private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val localDeviceId: String = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9-]"), "-")}"
     private val localDeviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
@@ -69,6 +83,23 @@ class SyncRepositoryImpl(
     private val _incomingReplies = MutableSharedFlow<NotificationReplyEvent>(extraBufferCapacity = 32)
     override val incomingReplies: SharedFlow<NotificationReplyEvent> = _incomingReplies.asSharedFlow()
 
+    private val _pcMediaState = MutableStateFlow<MediaPlaybackState?>(null)
+    override val pcMediaState: StateFlow<MediaPlaybackState?> = _pcMediaState.asStateFlow()
+
+    private val _incomingMediaControls = MutableSharedFlow<MediaControlCommand>(extraBufferCapacity = 32)
+    override val incomingMediaControls: SharedFlow<MediaControlCommand> = _incomingMediaControls.asSharedFlow()
+
+    private val _quickActions = MutableStateFlow<List<QuickActionItemModel>>(emptyList())
+    override val quickActions: StateFlow<List<QuickActionItemModel>> = _quickActions.asStateFlow()
+
+    private val _quickActionResults = MutableSharedFlow<QuickActionResultEvent>(extraBufferCapacity = 32)
+    override val quickActionResults: SharedFlow<QuickActionResultEvent> = _quickActionResults.asSharedFlow()
+
+    private val _autoPauseOnCallEnabled = MutableStateFlow(
+        prefs.getBoolean(KEY_AUTO_PAUSE_ON_CALL, false),
+    )
+    override val autoPauseOnCallEnabled: StateFlow<Boolean> = _autoPauseOnCallEnabled.asStateFlow()
+
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 32)
     override val errors: SharedFlow<String> = _errors.asSharedFlow()
 
@@ -86,7 +117,7 @@ class SyncRepositoryImpl(
         }
 
         override fun onNotification(peerId: String, notification: FfiNotification) {
-            // Desktop-to-phone notification mirroring is optional in Milestone 1.
+            // Desktop-to-phone notification mirroring is optional.
         }
 
         override fun onNotificationReply(peerId: String, reply: FfiNotificationReply) {
@@ -113,7 +144,7 @@ class SyncRepositoryImpl(
         }
 
         override fun onDeviceStatus(peerId: String, status: FfiDeviceStatus) {
-            // Desktop battery/network status is not required on Android HUD in Milestone 1.
+            // Desktop battery/network status is not required on Android HUD.
         }
 
         override fun onFileReceived(peerId: String, file: FfiReceivedFile) {
@@ -129,6 +160,39 @@ class SyncRepositoryImpl(
                 errorMessage = savedResult.exceptionOrNull()?.message,
             )
             _transfers.update { listOf(record) + it }
+        }
+
+        override fun onMediaState(peerId: String, state: FfiMediaState) {
+            _pcMediaState.value = state.toDomain()
+        }
+
+        override fun onMediaControl(peerId: String, control: FfiMediaControl) {
+            scope.launch {
+                _incomingMediaControls.emit(control.toDomain())
+            }
+        }
+
+        override fun onQuickActionList(peerId: String, actions: List<FfiQuickActionItem>) {
+            _quickActions.value = actions.map {
+                QuickActionItemModel(
+                    actionId = it.actionId,
+                    label = it.label,
+                    icon = it.icon,
+                    requiresConfirm = it.requiresConfirm,
+                )
+            }
+        }
+
+        override fun onQuickActionResult(peerId: String, result: FfiQuickActionResult) {
+            scope.launch {
+                _quickActionResults.emit(
+                    QuickActionResultEvent(
+                        requestId = result.requestId,
+                        ok = result.ok,
+                        message = result.message,
+                    ),
+                )
+            }
         }
 
         override fun onError(reason: String) {
@@ -150,12 +214,13 @@ class SyncRepositoryImpl(
             daemon.stopDaemon()
             _daemonRunning.value = false
             _connectedPeer.value = null
+            _pcMediaState.value = null
+            _quickActions.value = emptyList()
         }
     }
 
     override suspend fun pairWithQr(qrJson: String): Result<PeerDevice> = withContext(Dispatchers.IO) {
         runCatching {
-            // Validate schema before passing to UniFFI.
             json.decodeFromString(PairingQrPayload.serializer(), qrJson)
             if (!daemon.isRunning()) {
                 daemon.startDaemon(localDeviceId, localDeviceName, "0.0.0.0:0", callback)
@@ -180,6 +245,8 @@ class SyncRepositoryImpl(
             val peerId = _connectedPeer.value?.deviceId ?: return@runCatching
             daemon.disconnectPeer(peerId)
             _connectedPeer.value = null
+            _pcMediaState.value = null
+            _quickActions.value = emptyList()
         }
     }
 
@@ -276,6 +343,46 @@ class SyncRepositoryImpl(
             }
         }
 
+    override suspend fun sendMediaState(state: MediaPlaybackState): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId ?: return@runCatching
+                daemon.sendMediaState(peerId, state.toFfi())
+            }
+        }
+
+    override suspend fun sendMediaControl(control: MediaControlCommand): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                daemon.sendMediaControl(peerId, control.toFfi())
+            }
+        }
+
+    override suspend fun sendQuickAction(actionId: String, intValue: Int?): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                val requestId = "qa-${UUID.randomUUID()}"
+                daemon.sendQuickActionRequest(
+                    peerId,
+                    FfiQuickActionRequest(
+                        requestId = requestId,
+                        actionId = actionId,
+                        intValue = intValue?.coerceAtLeast(0)?.toUInt(),
+                    ),
+                )
+                requestId
+            }
+        }
+
+    override fun setAutoPauseOnCallEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_PAUSE_ON_CALL, enabled).apply()
+        _autoPauseOnCallEnabled.value = enabled
+    }
+
     override fun forgetTrustedPeer() {
         trustedPeerStore.clear()
         _trustedPeer.value = null
@@ -320,5 +427,86 @@ class SyncRepositoryImpl(
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun FfiMediaState.toDomain(): MediaPlaybackState = MediaPlaybackState(
+        sourceApp = sourceApp,
+        title = title,
+        artist = artist,
+        album = album,
+        positionMs = positionMs.toLong().coerceAtLeast(0L),
+        durationMs = durationMs.toLong().coerceAtLeast(0L),
+        isPlaying = isPlaying,
+        artworkJpeg = artworkJpeg,
+        appVolumes = appVolumes.map {
+            AppVolumeInfo(
+                appId = it.appId,
+                displayName = it.displayName,
+                volume0To100 = it.volume0To100.toInt().coerceIn(0, 100),
+                muted = it.muted,
+            )
+        },
+    )
+
+    private fun MediaPlaybackState.toFfi(): FfiMediaState = FfiMediaState(
+        sourceApp = sourceApp,
+        title = title,
+        artist = artist,
+        album = album,
+        positionMs = positionMs.coerceAtLeast(0L).toULong(),
+        durationMs = durationMs.coerceAtLeast(0L).toULong(),
+        isPlaying = isPlaying,
+        artworkJpeg = artworkJpeg,
+        appVolumes = appVolumes.map {
+            FfiAppVolume(
+                appId = it.appId,
+                displayName = it.displayName,
+                volume0To100 = it.volume0To100.coerceIn(0, 100).toUInt(),
+                muted = it.muted,
+            )
+        },
+    )
+
+    private fun FfiMediaControl.toDomain(): MediaControlCommand = MediaControlCommand(
+        action = when (action) {
+            FfiMediaAction.UNSPECIFIED -> MediaActionType.UNSPECIFIED
+            FfiMediaAction.PLAY -> MediaActionType.PLAY
+            FfiMediaAction.PAUSE -> MediaActionType.PAUSE
+            FfiMediaAction.TOGGLE -> MediaActionType.TOGGLE
+            FfiMediaAction.NEXT -> MediaActionType.NEXT
+            FfiMediaAction.PREVIOUS -> MediaActionType.PREVIOUS
+            FfiMediaAction.SEEK -> MediaActionType.SEEK
+            FfiMediaAction.SET_APP_VOLUME -> MediaActionType.SET_APP_VOLUME
+            FfiMediaAction.AUTO_PAUSE_CALL -> MediaActionType.AUTO_PAUSE_CALL
+            FfiMediaAction.AUTO_RESUME_CALL -> MediaActionType.AUTO_RESUME_CALL
+        },
+        seekMs = seekMs.toLong().coerceAtLeast(0L),
+        appId = appId,
+        volume0To100 = volume0To100.toInt().coerceIn(0, 100),
+        muted = muted,
+    )
+
+    private fun MediaControlCommand.toFfi(): FfiMediaControl = FfiMediaControl(
+        action = when (action) {
+            MediaActionType.UNSPECIFIED -> FfiMediaAction.UNSPECIFIED
+            MediaActionType.PLAY -> FfiMediaAction.PLAY
+            MediaActionType.PAUSE -> FfiMediaAction.PAUSE
+            MediaActionType.TOGGLE -> FfiMediaAction.TOGGLE
+            MediaActionType.NEXT -> FfiMediaAction.NEXT
+            MediaActionType.PREVIOUS -> FfiMediaAction.PREVIOUS
+            MediaActionType.SEEK -> FfiMediaAction.SEEK
+            MediaActionType.SET_APP_VOLUME -> FfiMediaAction.SET_APP_VOLUME
+            MediaActionType.AUTO_PAUSE_CALL -> FfiMediaAction.AUTO_PAUSE_CALL
+            MediaActionType.AUTO_RESUME_CALL -> FfiMediaAction.AUTO_RESUME_CALL
+        },
+        seekMs = seekMs.coerceAtLeast(0L).toULong(),
+        appId = appId,
+        volume0To100 = volume0To100.coerceIn(0, 100).toUInt(),
+        muted = muted,
+    )
+
+    private companion object {
+        const val PREFS_NAME = "rustylink_prefs"
+        const val KEY_AUTO_PAUSE_ON_CALL = "auto_pause_on_call"
     }
 }
