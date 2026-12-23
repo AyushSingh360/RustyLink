@@ -91,3 +91,63 @@ export interface FileTransferItem {
   saved_path?: string;
   error_message?: string;
 }
+
+export const MediaActionCode = {
+  PLAY: 1,
+  PAUSE: 2,
+  TOGGLE: 3,
+  NEXT: 4,
+  PREVIOUS: 5,
+  SEEK: 6,
+  SET_APP_VOLUME: 7,
+  AUTO_PAUSE_CALL: 8,
+  AUTO_RESUME_CALL: 9,
+} as const;
+
+export interface AppVolumeItem {
+  app_id: string;
+  display_name: string;
+  volume_0_to_100: number;
+  muted: boolean;
+}
+
+export interface MediaStatePayload {
+  source_app: string;
+  title: string;
+  artist: string;
+  album: string;
+  position_ms: number;
+  duration_ms: number;
+  is_playing: boolean;
+  artwork_base64: string | null;
+  app_volumes: AppVolumeItem[];
+  paused_by_call: boolean;
+}
+
+export interface CustomQuickAction {
+  action_id: string;
+  label: string;
+  program: string;
+  args: string[];
+  requires_confirm: boolean;
+}
+
+export interface QuickActionItemView {
+  action_id: string;
+  label: string;
+  icon: string;
+  requires_confirm: boolean;
+}
+
+export interface QuickActionsConfigSnapshot {
+  actions_json_path: string;
+  builtin_actions: QuickActionItemView[];
+  custom_actions: CustomQuickAction[];
+}
+
+export interface QuickActionResultEvent {
+  request_id: string;
+  action_id: string;
+  ok: boolean;
+  message: string;
+}
