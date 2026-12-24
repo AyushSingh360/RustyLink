@@ -1,4 +1,4 @@
-//! Win32 PC Quick-Actions (`lock_pc`, `sleep_pc`, `master_mute`, `set_volume`, `set_brightness`)
+//! Win32 PC Quick-Actions (`lock_pc`, `sleep_pc`, `master_mute`, `set_volume`, `set_brightness`, `ping_pc`)
 //! plus allowlisted custom scripts loaded strictly from `%APPDATA%\RustyLink\actions.json`.
 
 use serde::{Deserialize, Serialize};
@@ -14,13 +14,17 @@ pub const ACTION_SLEEP_PC: &str = "sleep_pc";
 pub const ACTION_MASTER_MUTE: &str = "master_mute";
 pub const ACTION_SET_VOLUME: &str = "set_volume";
 pub const ACTION_SET_BRIGHTNESS: &str = "set_brightness";
+pub const ACTION_PING_PC: &str = "ping_pc";
+pub const ACTION_RING_PHONE: &str = "ring_phone";
 
-const BUILTIN_IDS: [&str; 5] = [
+const BUILTIN_IDS: [&str; 7] = [
     ACTION_LOCK_PC,
     ACTION_SLEEP_PC,
     ACTION_MASTER_MUTE,
     ACTION_SET_VOLUME,
     ACTION_SET_BRIGHTNESS,
+    ACTION_PING_PC,
+    ACTION_RING_PHONE,
 ];
 
 /// User-configured allowlisted script entry in `%APPDATA%\RustyLink\actions.json`.
@@ -159,6 +163,12 @@ pub fn builtin_quick_action_views() -> Vec<QuickActionItemView> {
             icon: "sun".to_string(),
             requires_confirm: false,
         },
+        QuickActionItemView {
+            action_id: ACTION_PING_PC.to_string(),
+            label: "Ping PC".to_string(),
+            icon: "ring".to_string(),
+            requires_confirm: false,
+        },
     ]
 }
 
@@ -218,6 +228,7 @@ pub async fn execute_quick_action(request: &QuickActionRequest) -> QuickActionRe
             let level = request.int_value.unwrap_or(50).min(100);
             set_brightness(level)
         }
+        ACTION_PING_PC | ACTION_RING_PHONE => ping_pc(),
         other => execute_custom_allowlisted(other).await,
     };
 
@@ -518,4 +529,17 @@ fn try_ddc_ci_brightness(level_0_to_100: u32) -> bool {
 #[cfg(not(target_os = "windows"))]
 fn set_brightness(_level_0_to_100: u32) -> Result<String, String> {
     Err("set_brightness is only supported on Windows".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn ping_pc() -> Result<String, String> {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
+    unsafe { MessageBeep(MB_ICONASTERISK) }.map_err(|e| format!("MessageBeep failed: {e}"))?;
+    Ok("Pinged PC".to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ping_pc() -> Result<String, String> {
+    Err("ping_pc is only supported on Windows".to_string())
 }
