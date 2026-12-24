@@ -108,7 +108,7 @@
   <rect x="456" y="372" width="104" height="26" rx="13" fill="#34d399" fill-opacity="0.1" stroke="#34d399" stroke-opacity="0.35"/>
   <text x="508" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a7f3d0">SHA-256 verify</text>
   <rect x="568" y="372" width="110" height="26" rx="13" fill="#22d3ee" fill-opacity="0.1" stroke="#22d3ee" stroke-opacity="0.35"/>
-  <text x="623" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a5f3fc">Resume · 100 MB cap</text>
+  <text x="623" y="389" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="10.8" font-weight="600" fill="#a5f3fc">Resume · Disk streaming</text>
 
   <!-- ============ CARD 3: Notifications ============ -->
   <g filter="url(#shadow)">

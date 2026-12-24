@@ -171,7 +171,7 @@
     <text x="1216" y="348">TrustedPeerStore · SharedPreferences pins</text>
     <rect x="1192" y="358" width="306" height="20" rx="6" fill="#ffffff" fill-opacity="0.04"/>
     <circle cx="1205" cy="368" r="2.7" fill="#fbbf24"/>
-    <text x="1216" y="372">FileUriReader · ContentResolver · 100 MB</text>
+    <text x="1216" y="372">FileUriReader · ContentResolver · Streaming</text>
     <rect x="1192" y="382" width="306" height="20" rx="6" fill="#ffffff" fill-opacity="0.04"/>
     <circle cx="1205" cy="392" r="2.7" fill="#a78bfa"/>
     <text x="1216" y="396">ForegroundService · connectedDevice</text>

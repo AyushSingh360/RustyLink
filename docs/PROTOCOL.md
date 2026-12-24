@@ -68,11 +68,15 @@ Encode/decode rules:
 High-frequency `RemoteInputKind::TOUCH_MOVE` events are sent as QUIC unreliable datagrams (`0x02` 1-byte tag followed by Protobuf-encoded `RemoteInputEvent`), falling back to Control Stream `0x01` if datagrams are disabled.
 
 ### File Transfer Stream (`0x02`)
-A dedicated stream is opened per file transfer to avoid head-of-line blocking on the control stream.
-1. Sender sends `FileOffer` (metadata, total size, SHA-256, optional resume offset).
+A dedicated stream is opened per file transfer to avoid head-of-line blocking on the control stream. Transfers are disk-backed and have **no file-size cap**; `total_size` and all offsets are `u64`.
+1. Sender computes SHA-256 in a streaming 64 KiB pass over the source file (path or owned fd), then sends `FileOffer` (`transfer_id`, `file_name`, `total_size`, SHA-256, optional resume offset).
 2. Receiver replies with `FileAck` (accepted/rejected + resume offset).
-3. Sender streams `FileChunk` messages (64 KB chunks) until complete.
-4. Receiver verifies final SHA-256 and sends final `FileAck`.
+3. Sender streams `FileChunk` messages (64 KiB chunks) read directly from disk without loading the file into memory.
+4. Receiver writes each chunk sequentially to `<staging_dir>/<transfer_id>.part` and updates an incremental SHA-256 hasher.
+5. On completion, the receiver verifies final size and SHA-256 against `FileOffer.sha256`, sends the final `FileAck`, and hands the verified `.part` path to the platform callback for final storage. The `.part` file is deleted immediately on cancel, stream error, or hash mismatch.
+6. Progress callbacks (`on_transfer_progress`) emit on start, completion/failure, and at most every ~150 ms or 1% progress delta, so multi-GB transfers do not flood UI IPC.
+
+The per-frame limit (`MAX_FRAME_BYTES = 16 MiB`) and `FILE_CHUNK_SIZE = 64 KiB` remain unchanged.
 
 ## 3. Unreliable QUIC Datagrams (Tier 2 Trackpad / Input)
 

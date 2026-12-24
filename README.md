@@ -32,7 +32,7 @@ RustyLink keeps your phone and PC connected over the local network with QUIC, mu
 | Device telemetry (battery, charging, network) | ✅ | ✅ | `DeviceStatus` |
 | Clipboard sync with SHA-256 loop prevention | ✅ | ✅ | 3s debounce guard |
 | Notification mirroring + inline `RemoteInput` replies | ✅ | ✅ | `NotificationListenerService` |
-| File transfer with SHA-256 verification | ✅ | ✅ | 64 KiB chunks; 100 MB Android source cap |
+| File transfer with SHA-256 verification | ✅ | ✅ | 64 KiB chunks; disk-backed streaming with no size cap |
 | Two-way media control (play/pause/next/seek, per-app volume) | ✅ | ✅ | Windows SMTC + WASAPI; Android `MediaSessionManager` |
 | Auto-Pause on Call | ✅ | ✅ | Auto-pauses PC media playback during phone calls and resumes only if paused by the call (`TelephonyCallback`) |
 | Quick actions (lock, sleep, mute, volume, brightness, custom allowlisted scripts) | ✅ | ✅ | Custom actions in `%APPDATA%\RustyLink\actions.json` |
@@ -202,7 +202,7 @@ Notable limits: `MAX_FRAME_BYTES = 16 MiB`, `MAX_HANDSHAKE_FRAME_BYTES = 64 KiB`
   - `RustyLinkNotificationListener` + `PhoneMediaBridge` — notification mirroring with `RemoteInput` replies and two-way `MediaSessionManager` media control.
   - `ScreenMirrorForegroundService` — `MediaProjection` + `MediaCodec` hardware H.264 Annex-B capture.
   - `RustyLinkAccessibilityService` — injects remote touch, scroll, navigation, and text events.
-- **Data layer** — `SyncRepository` / `SyncRepositoryImpl` bridge UniFFI `SyncDaemon` calls to Kotlin `Flow`s; `TrustedPeerStore` persists the pinned peer (`peer_device_id`, `peer_device_name`, `peer_fingerprint`) in `SharedPreferences` (`rustylink_trusted_peers`). `FileUriReader` resolves `ContentResolver` metadata, sanitizes filenames, and enforces the 100 MB source cap.
+- **Data layer** — `SyncRepository` / `SyncRepositoryImpl` bridge UniFFI `SyncDaemon` calls to Kotlin `Flow`s; `TrustedPeerStore` persists the pinned peer (`peer_device_id`, `peer_device_name`, `peer_fingerprint`) in `SharedPreferences` (`rustylink_trusted_peers`). `FileUriReader` resolves `ContentResolver` metadata and sanitizes filenames. Seekable providers pass a detached file descriptor straight to Rust; non-seekable providers stream in 64 KiB chunks to `cacheDir/outgoing/` and pass the temporary path, deleted in `finally`. Incoming files stage to `cacheDir/incoming/<transfer_id>.part` in Rust, then copy in 64 KiB chunks into `MediaStore.Downloads/RustyLink` before the `.part` file is deleted. There is no file-size cap.
 - **UI** — Jetpack Compose with a glass theme (`GlassTheme.kt`: `RustyGlassTokens`, `GlassCard`, `GlassBackdrop`, `FloatingGlassNavBar`) and tabs from `RustyTab`: Dashboard, Files, Media, Actions; CameraX QR scanner modal; reduced-transparency accessibility toggle.
 
 ---
@@ -216,13 +216,13 @@ Notable limits: `MAX_FRAME_BYTES = 16 MiB`, `MAX_HANDSHAKE_FRAME_BYTES = 64 KiB`
 | Clipboard echo debounce | `crates/sync-core/src/clipboard.rs` | `3s` |
 | Desktop clipboard poll interval | `apps/desktop/src-tauri/src/os_hooks/clipboard.rs` | `450 ms` |
 | Custom quick actions | `%APPDATA%\RustyLink\actions.json` | allowlisted `{ action_id, label, program, args, requires_confirm }` |
-| Max Android outgoing file size | `apps/android/.../FileUriReader.kt` | `100 MB` |
+| File transfer streaming | `sync-core` `transfer.rs` + platform staging dirs | Disk-backed `.part` streaming; no size cap |
 | Max media artwork size | `crates/sync-core/src/lib.rs` | `128 KiB` |
 | Max video frame size | `crates/sync-core/src/stream_video.rs` | `2 MiB` |
 | Desktop CSP | `apps/desktop/src-tauri/tauri.conf.json` | `default-src 'self'` (no remote origins) |
 | Desktop dev server | `vite.config.ts` / `tauri.conf.json` | `http://localhost:1420` |
 
-Files received on the desktop are written to `Downloads\RustyLink\` with collision-safe names after SHA-256 verification.
+Incoming files stream to `.part` files in a staging directory (`Downloads\RustyLink\.part` on desktop, `cacheDir/incoming` on Android) while SHA-256 is updated incrementally. After verification, the desktop atomically moves the verified file into `Downloads\RustyLink\` with a collision-safe name. Android copies it into `MediaStore.Downloads/RustyLink` and deletes the staged `.part`. Cancelled, failed, or hash-mismatched transfers delete the `.part` file immediately.
 
 ---
 
