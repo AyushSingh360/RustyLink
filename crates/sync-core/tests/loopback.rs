@@ -95,11 +95,20 @@ async fn loopback_tofu_50mb_file_100_notifications_and_clipboard_dedup() {
         }))
         .await;
 
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staging_dir = std::env::temp_dir().join(format!(
+        "rustylink-loopback-staging-{}-{unique}",
+        std::process::id()
+    ));
     let desktop_id =
         DeviceIdentity::generate("desktop-pc", "Desktop PC").expect("desktop identity");
-    let desktop = SyncNode::bind(loopback_addr(), desktop_id, desktop_plugins)
-        .await
-        .expect("bind desktop");
+    let desktop =
+        SyncNode::bind_with_staging_dir(loopback_addr(), desktop_id, desktop_plugins, &staging_dir)
+            .await
+            .expect("bind desktop");
 
     let phone_plugins = PluginRegistry::new();
     let phone_id = DeviceIdentity::generate("pixel-phone", "Pixel Phone").expect("phone identity");
@@ -241,20 +250,27 @@ async fn loopback_tofu_50mb_file_100_notifications_and_clipboard_dedup() {
         .expect("echo check");
     assert!(!echoed, "echoed clipboard payload must be suppressed");
 
-    // 4. 50 MB buffer transfer over dedicated 0x02 QUIC stream with SHA-256 verification
+    // 4. 50 MB disk-backed transfer over dedicated 0x02 QUIC stream with SHA-256 verification
     let size = 50 * 1024 * 1024;
     let mut payload_50mb = vec![0u8; size];
     for (idx, byte) in payload_50mb.iter_mut().enumerate() {
         *byte = (idx % 251) as u8;
     }
     let expected_sha = sha256_hex(&payload_50mb);
+    let source_path = std::env::temp_dir().join(format!(
+        "rustylink-loopback-source-{}-{unique}.bin",
+        std::process::id()
+    ));
+    std::fs::write(&source_path, &payload_50mb).expect("write source payload");
+    drop(payload_50mb);
 
-    let ack = phone_session
-        .send_file_bytes("transfer-50mb", "big_test.bin", &payload_50mb)
+    let sent = phone_session
+        .send_file_from_path("transfer-50mb", "big_test.bin", &source_path)
         .await
-        .expect("50 MB file transfer");
-    assert!(ack.accepted);
-    assert_eq!(ack.next_offset, size as u64);
+        .expect("50 MB disk-backed file transfer");
+    assert!(sent.ack.accepted);
+    assert_eq!(sent.ack.next_offset, size as u64);
+    assert_eq!(sent.sha256, expected_sha);
 
     let received_file = tokio::time::timeout(Duration::from_secs(30), file_rx.recv())
         .await
@@ -263,7 +279,23 @@ async fn loopback_tofu_50mb_file_100_notifications_and_clipboard_dedup() {
     assert_eq!(received_file.transfer_id, "transfer-50mb");
     assert_eq!(received_file.file_name, "big_test.bin");
     assert_eq!(received_file.sha256, expected_sha);
-    assert_eq!(received_file.data.len(), size);
+    assert_eq!(received_file.total_size, size as u64);
+    assert_eq!(
+        received_file.file_path,
+        staging_dir.join("transfer-50mb.part")
+    );
+    assert!(received_file.file_path.exists());
+    assert_eq!(
+        tokio::fs::metadata(&received_file.file_path)
+            .await
+            .expect("received metadata")
+            .len(),
+        size as u64
+    );
+
+    let _ = std::fs::remove_file(&received_file.file_path);
+    let _ = std::fs::remove_file(&source_path);
+    let _ = std::fs::remove_dir_all(&staging_dir);
 
     phone_session.close();
     desktop_session.close();

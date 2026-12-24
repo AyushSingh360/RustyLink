@@ -18,7 +18,10 @@ pub use error::SyncError;
 pub use framing::StreamType;
 pub use open_url::validate_open_url;
 pub use pairing::{cert_fingerprint, sha256_hex, DeviceIdentity, TofuQrPayload, TrustedPeers};
-pub use plugin::{CompletedFileTransfer, PluginRegistry, SyncPlugin};
+pub use plugin::{
+    CompletedFileTransfer, FileTransferDirection, FileTransferProgress, FileTransferStatus,
+    PluginRegistry, SyncPlugin,
+};
 pub use stream_audio::{
     AudioFrame, AudioSendQueue, AUDIO_CODEC_OPUS, AUDIO_CODEC_PCM_I16_LE, AUDIO_FRAME_HEADER_BYTES,
     AUDIO_QUEUE_CAPACITY, DEFAULT_CHANNELS, DEFAULT_SAMPLE_RATE_HZ, MAX_AUDIO_FRAME_BYTES,
@@ -29,7 +32,7 @@ pub use stream_video::{
     VIDEO_FLAG_KEYFRAME, VIDEO_FRAME_HEADER_BYTES, VIDEO_QUEUE_CAPACITY,
 };
 pub use sync_proto;
-pub use transfer::FILE_CHUNK_SIZE;
+pub use transfer::{FileSendResult, FILE_CHUNK_SIZE};
 pub use transport::{PeerSession, SyncNode};
 
 /// RustyLink wire protocol version (`v1`).

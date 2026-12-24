@@ -4,13 +4,14 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use sync_core::{
-    AudioFrame, AudioSendQueue, CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry,
-    SyncError, SyncNode, SyncPlugin, TofuQrPayload, VideoFrame, VideoSendQueue, AUDIO_CODEC_OPUS,
+    AudioFrame, AudioSendQueue, CompletedFileTransfer, DeviceIdentity, FileTransferDirection,
+    FileTransferProgress, FileTransferStatus, PeerSession, PluginRegistry, SyncError, SyncNode,
+    SyncPlugin, TofuQrPayload, VideoFrame, VideoSendQueue, AUDIO_CODEC_OPUS,
     AUDIO_CODEC_PCM_I16_LE, MAX_AUDIO_FRAME_BYTES, VIDEO_CODEC_H264,
 };
 use sync_proto::v1::{
@@ -240,12 +241,16 @@ impl From<ClipboardPayload> for FfiClipboardPayload {
 }
 
 /// Completed and SHA-256-verified file received over a `0x02` QUIC stream.
+///
+/// The verified `.part` file is staged on disk in `SyncDaemon`'s staging
+/// directory. The path is handed to the platform callback for final storage.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FfiReceivedFile {
     pub transfer_id: String,
     pub file_name: String,
     pub sha256: String,
-    pub data: Vec<u8>,
+    pub file_path: String,
+    pub total_size: u64,
 }
 
 impl From<CompletedFileTransfer> for FfiReceivedFile {
@@ -254,7 +259,56 @@ impl From<CompletedFileTransfer> for FfiReceivedFile {
             transfer_id: transfer.transfer_id,
             file_name: transfer.file_name,
             sha256: transfer.sha256,
-            data: transfer.data,
+            file_path: transfer.file_path.to_string_lossy().into_owned(),
+            total_size: transfer.total_size,
+        }
+    }
+}
+
+/// Direction of an FFI file transfer progress event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTransferDirection {
+    Send,
+    Receive,
+}
+
+/// Lifecycle status of an FFI file transfer progress event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiTransferStatus {
+    Transferring,
+    Completed,
+    Failed,
+}
+
+/// Throttled progress update for an outgoing or incoming file transfer.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiTransferProgress {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub total_size: u64,
+    pub bytes_transferred: u64,
+    pub sha256: String,
+    pub direction: FfiTransferDirection,
+    pub status: FfiTransferStatus,
+}
+
+impl From<FileTransferProgress> for FfiTransferProgress {
+    fn from(progress: FileTransferProgress) -> Self {
+        Self {
+            transfer_id: progress.transfer_id,
+            file_name: progress.file_name,
+            total_size: progress.total_size,
+            bytes_transferred: progress.bytes_transferred,
+            sha256: progress.sha256,
+            direction: match progress.direction {
+                FileTransferDirection::Send => FfiTransferDirection::Send,
+                FileTransferDirection::Receive => FfiTransferDirection::Receive,
+            },
+            status: match progress.status {
+                FileTransferStatus::Transferring => FfiTransferStatus::Transferring,
+                FileTransferStatus::Completed => FfiTransferStatus::Completed,
+                FileTransferStatus::Failed => FfiTransferStatus::Failed,
+            },
         }
     }
 }
@@ -747,6 +801,9 @@ pub trait SyncEventCallback: Send + Sync {
     /// Invoked when an incoming file transfer completes and passes SHA-256 verification.
     fn on_file_received(&self, peer_id: String, file: FfiReceivedFile);
 
+    /// Invoked with throttled progress updates for outgoing and incoming file transfers.
+    fn on_transfer_progress(&self, peer_id: String, progress: FfiTransferProgress);
+
     /// Invoked when a remote peer publishes its current media playback state.
     fn on_media_state(&self, peer_id: String, state: FfiMediaState);
 
@@ -799,6 +856,10 @@ enum CallbackEvent {
     FileReceived {
         peer_id: String,
         file: FfiReceivedFile,
+    },
+    TransferProgress {
+        peer_id: String,
+        progress: FfiTransferProgress,
     },
     MediaState {
         peer_id: String,
@@ -902,6 +963,18 @@ impl SyncPlugin for FfiBridgePlugin {
         let _ = self.cb_tx.send(CallbackEvent::FileReceived {
             peer_id: peer_id.to_string(),
             file: transfer.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_transfer_progress(
+        &self,
+        peer_id: &str,
+        progress: FileTransferProgress,
+    ) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::TransferProgress {
+            peer_id: peer_id.to_string(),
+            progress: progress.into(),
         });
         Ok(())
     }
@@ -1087,6 +1160,7 @@ impl Drop for DaemonState {
 #[derive(uniffi::Object)]
 pub struct SyncDaemon {
     state: Mutex<LifecycleState>,
+    staging_dir: Mutex<Option<PathBuf>>,
 }
 
 impl Default for SyncDaemon {
@@ -1102,6 +1176,22 @@ impl SyncDaemon {
     pub fn new() -> Self {
         Self {
             state: Mutex::new(LifecycleState::Stopped),
+            staging_dir: Mutex::new(None),
+        }
+    }
+
+    /// Creates an idle daemon whose incoming transfers stage `.part` files in `staging_dir`.
+    #[uniffi::constructor]
+    pub fn with_staging_dir(staging_dir: String) -> Self {
+        let path = staging_dir.trim();
+        let staging_dir = if path.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(path))
+        };
+        Self {
+            state: Mutex::new(LifecycleState::Stopped),
+            staging_dir: Mutex::new(staging_dir),
         }
     }
 
@@ -1134,7 +1224,8 @@ impl SyncDaemon {
             }
         }
 
-        let start_result = self.start_inner(device_id, device_name, addr, callback);
+        let staging_dir = self.staging_dir.lock().ok().and_then(|guard| guard.clone());
+        let start_result = self.start_inner(device_id, device_name, addr, callback, staging_dir);
         match start_result {
             Ok((daemon_state, bound_addr)) => {
                 let mut guard = self.state.lock().map_err(|_| FfiSyncError::Closed)?;
@@ -1254,7 +1345,7 @@ impl SyncDaemon {
         })
     }
 
-    /// Sends a local file at `file_path` in 64 KB chunks over a `0x02` QUIC stream.
+    /// Sends a local file at `file_path` by streaming from disk in 64 KB chunks.
     pub fn send_file(
         &self,
         peer_device_id: String,
@@ -1274,11 +1365,32 @@ impl SyncDaemon {
             })?;
 
         self.run_with_session(&peer_device_id, |session| async move {
-            let data = tokio::fs::read(&file_path).await?;
-            let ack = session
-                .send_file_bytes(&transfer_id, &file_name, &data)
+            let sent = session
+                .send_file_from_path(&transfer_id, &file_name, &file_path)
                 .await?;
-            Ok(ack.into())
+            Ok(sent.ack.into())
+        })
+    }
+
+    /// Streams a file from `file_path` over a `0x02` QUIC stream using disk I/O.
+    pub fn send_file_from_path(
+        &self,
+        peer_device_id: String,
+        transfer_id: String,
+        file_path: String,
+        file_name: String,
+        mime_type: String,
+    ) -> Result<FfiFileAck, FfiSyncError> {
+        validate_non_empty("transfer_id", &transfer_id)?;
+        validate_non_empty("file_path", &file_path)?;
+        validate_non_empty("file_name", &file_name)?;
+        let _ = mime_type;
+
+        self.run_with_session(&peer_device_id, |session| async move {
+            let sent = session
+                .send_file_from_path(&transfer_id, &file_name, &file_path)
+                .await?;
+            Ok(sent.ack.into())
         })
     }
 
@@ -1665,6 +1777,7 @@ impl SyncDaemon {
         device_name: String,
         bind_addr: SocketAddr,
         callback: Box<dyn SyncEventCallback>,
+        staging_dir: Option<PathBuf>,
     ) -> Result<(Arc<DaemonState>, String), FfiSyncError> {
         let runtime = RuntimeBuilder::new_multi_thread()
             .worker_threads(2)
@@ -1682,7 +1795,12 @@ impl SyncDaemon {
                 let identity = DeviceIdentity::generate(device_id, device_name)?;
                 let plugins = PluginRegistry::new();
                 plugins.register(Arc::new(FfiBridgePlugin { cb_tx })).await;
-                let node = SyncNode::bind(bind_addr, identity, plugins).await?;
+                let node = match staging_dir {
+                    Some(dir) => {
+                        SyncNode::bind_with_staging_dir(bind_addr, identity, plugins, dir).await?
+                    }
+                    None => SyncNode::bind(bind_addr, identity, plugins).await?,
+                };
                 let local_addr = node.local_addr()?.to_string();
                 Ok((Arc::new(node), local_addr))
             }
@@ -1718,6 +1836,39 @@ impl SyncDaemon {
         });
 
         Ok((daemon_state, bound_addr))
+    }
+}
+
+#[cfg(unix)]
+#[uniffi::export]
+impl SyncDaemon {
+    /// Streams a file from an owned Unix file descriptor (`fd`) over a `0x02` stream.
+    ///
+    /// The caller must detach the descriptor (for example Android
+    /// `ParcelFileDescriptor.detachFd()`). Rust takes ownership and closes it on
+    /// all success and error paths.
+    pub fn send_file_from_fd(
+        &self,
+        peer_device_id: String,
+        transfer_id: String,
+        fd: i32,
+        file_name: String,
+        mime_type: String,
+        total_bytes: u64,
+    ) -> Result<FfiFileAck, FfiSyncError> {
+        use std::os::fd::FromRawFd;
+
+        validate_non_empty("transfer_id", &transfer_id)?;
+        validate_non_empty("file_name", &file_name)?;
+        let _ = mime_type;
+
+        let file = unsafe { std::fs::File::from_raw_fd(fd) };
+        self.run_with_session(&peer_device_id, move |session| async move {
+            let sent = session
+                .send_file_from_std_file(&transfer_id, &file_name, file, Some(total_bytes))
+                .await?;
+            Ok(sent.ack.into())
+        })
     }
 }
 
@@ -1806,6 +1957,9 @@ fn spawn_callback_dispatcher(
                     CallbackEvent::FileReceived { peer_id, file } => {
                         callback.on_file_received(peer_id, file);
                     }
+                    CallbackEvent::TransferProgress { peer_id, progress } => {
+                        callback.on_transfer_progress(peer_id, progress);
+                    }
                     CallbackEvent::MediaState { peer_id, state } => {
                         callback.on_media_state(peer_id, state);
                     }
@@ -1891,6 +2045,7 @@ mod tests {
         clipboards: Mutex<Vec<(String, FfiClipboardPayload)>>,
         statuses: Mutex<Vec<(String, FfiDeviceStatus)>>,
         files: Mutex<Vec<(String, FfiReceivedFile)>>,
+        progress: Mutex<Vec<(String, FfiTransferProgress)>>,
         media_states: Mutex<Vec<(String, FfiMediaState)>>,
         media_controls: Mutex<Vec<(String, FfiMediaControl)>>,
         quick_action_lists: Mutex<Vec<(String, Vec<FfiQuickActionItem>)>>,
@@ -1943,6 +2098,12 @@ mod tests {
         fn on_file_received(&self, peer_id: String, file: FfiReceivedFile) {
             if let Ok(mut guard) = self.events.files.lock() {
                 guard.push((peer_id, file));
+            }
+        }
+
+        fn on_transfer_progress(&self, peer_id: String, progress: FfiTransferProgress) {
+            if let Ok(mut guard) = self.events.progress.lock() {
+                guard.push((peer_id, progress));
             }
         }
 
@@ -2078,7 +2239,15 @@ mod tests {
         let pc_events = Arc::new(TestEvents::default());
         let phone_events = Arc::new(TestEvents::default());
 
-        let pc = SyncDaemon::new();
+        let staging_seq = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let staging_dir = std::env::temp_dir().join(format!(
+            "rustylink-ffi-staging-{}-{staging_seq}",
+            std::process::id()
+        ));
+        let pc = SyncDaemon::with_staging_dir(staging_dir.to_string_lossy().into_owned());
         let phone = SyncDaemon::new();
 
         let pc_addr = pc
@@ -2232,8 +2401,33 @@ mod tests {
 
         let pc_files = pc_events.files.lock().expect("lock files");
         assert_eq!(pc_files[0].1.transfer_id, "xfer-1");
-        assert_eq!(pc_files[0].1.data, file_payload);
+        assert_eq!(pc_files[0].1.total_size, file_payload.len() as u64);
+        assert_eq!(
+            pc_files[0].1.file_path,
+            staging_dir
+                .join("xfer-1.part")
+                .to_string_lossy()
+                .into_owned()
+        );
+        assert_eq!(
+            std::fs::read(&pc_files[0].1.file_path).expect("read staged file"),
+            file_payload
+        );
+        let _ = std::fs::remove_file(&pc_files[0].1.file_path);
         drop(pc_files);
+        assert!(
+            wait_until(Duration::from_secs(5), || {
+                phone_events.progress.lock().is_ok_and(|events| {
+                    events.iter().any(|(_, p)| {
+                        p.transfer_id == "xfer-1"
+                            && p.direction == FfiTransferDirection::Send
+                            && p.status == FfiTransferStatus::Completed
+                            && p.bytes_transferred == file_payload.len() as u64
+                    })
+                })
+            }),
+            "expected throttled outgoing progress completion"
+        );
 
         let phone_replies = phone_events.replies.lock().expect("lock replies");
         assert_eq!(phone_replies[0].1.notification_id, "notif-1");
@@ -2274,6 +2468,15 @@ mod tests {
             }),
             "expected second file callback"
         );
+        {
+            let files = pc_events.files.lock().expect("lock files");
+            assert_eq!(
+                std::fs::read(&files[1].1.file_path).expect("read second staged file"),
+                b"in-memory transfer"
+            );
+            let _ = std::fs::remove_file(&files[1].1.file_path);
+        }
+        let _ = std::fs::remove_dir_all(&staging_dir);
 
         phone
             .disconnect_peer("pc-host".to_string())

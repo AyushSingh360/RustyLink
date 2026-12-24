@@ -11,10 +11,13 @@ use crate::pairing::{
     cert_fingerprint, DeviceIdentity, PinnedServerCertVerifier, TofuClientCertVerifier,
     TofuQrPayload, TrustedPeers,
 };
-use crate::plugin::PluginRegistry;
+use crate::plugin::{FileTransferDirection, PluginRegistry};
 use crate::stream_audio::{read_audio_frame, run_audio_sender, AudioSendQueue};
 use crate::stream_video::{read_video_frame, run_video_sender, VideoSendQueue};
-use crate::transfer::{receive_file_stream, send_file_stream, FileResumeStore};
+use crate::transfer::{
+    receive_file_stream, send_file_stream, send_file_stream_from_file, FileResumeStore,
+    FileSendResult, ProgressEmitter,
+};
 use crate::{MAX_MEDIA_ARTWORK_BYTES, PROTOCOL_VERSION};
 use bytes::Bytes;
 use prost::Message;
@@ -24,6 +27,7 @@ use quinn::{
 use rustls::crypto::aws_lc_rs::default_provider;
 use rustls::pki_types::CertificateDer;
 use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +53,7 @@ pub struct PeerSession {
     control_send: Arc<Mutex<SendStream>>,
     clipboard_guard: Arc<ClipboardGuard>,
     next_msg_id: Arc<AtomicU64>,
+    plugins: PluginRegistry,
 }
 
 impl PeerSession {
@@ -131,6 +136,106 @@ impl PeerSession {
     ) -> Result<FileAck, SyncError> {
         let (send, recv) = self.connection.open_bi().await?;
         send_file_stream(send, recv, transfer_id, file_name, data, 0).await
+    }
+
+    /// Streams a file from disk in 64 KB chunks without buffering it in memory.
+    ///
+    /// A streaming SHA-256 pass runs first, then the file is re-read and sent
+    /// over a dedicated `0x02` QUIC stream. Progress callbacks are throttled.
+    pub async fn send_file_from_path(
+        &self,
+        transfer_id: &str,
+        file_name: &str,
+        file_path: impl AsRef<Path>,
+    ) -> Result<FileSendResult, SyncError> {
+        let path = file_path.as_ref();
+        let file = tokio::fs::File::open(path).await.map_err(|e| {
+            SyncError::FileTransfer(format!("failed to open {}: {e}", path.display()))
+        })?;
+        let metadata = file.metadata().await.map_err(|e| {
+            SyncError::FileTransfer(format!("failed to read metadata {}: {e}", path.display()))
+        })?;
+        let total_size = metadata.len();
+        let (send, recv) = self.connection.open_bi().await?;
+        let emitter = ProgressEmitter::new(
+            self.plugins.clone(),
+            &self.peer_device_id,
+            transfer_id,
+            file_name,
+            total_size,
+            "",
+            FileTransferDirection::Send,
+        );
+        send_file_stream_from_file(
+            send,
+            recv,
+            transfer_id,
+            file_name,
+            file,
+            total_size,
+            emitter,
+        )
+        .await
+    }
+
+    /// Streams a file from an owned `std::fs::File` handle in 64 KB chunks.
+    pub async fn send_file_from_std_file(
+        &self,
+        transfer_id: &str,
+        file_name: &str,
+        std_file: std::fs::File,
+        total_bytes_hint: Option<u64>,
+    ) -> Result<FileSendResult, SyncError> {
+        let file = tokio::fs::File::from_std(std_file);
+        let total_size = match file.metadata().await {
+            Ok(metadata) => {
+                let len = metadata.len();
+                if len == 0 {
+                    total_bytes_hint.unwrap_or(0)
+                } else {
+                    len
+                }
+            }
+            Err(_) => total_bytes_hint.unwrap_or(0),
+        };
+        let (send, recv) = self.connection.open_bi().await?;
+        let emitter = ProgressEmitter::new(
+            self.plugins.clone(),
+            &self.peer_device_id,
+            transfer_id,
+            file_name,
+            total_size,
+            "",
+            FileTransferDirection::Send,
+        );
+        send_file_stream_from_file(
+            send,
+            recv,
+            transfer_id,
+            file_name,
+            file,
+            total_size,
+            emitter,
+        )
+        .await
+    }
+
+    /// Streams a file from an owned Unix file descriptor (e.g. Android PFD detachFd).
+    ///
+    /// Rust takes ownership of `raw_fd` and closes it when the transfer ends.
+    #[cfg(unix)]
+    pub async fn send_file_from_fd(
+        &self,
+        transfer_id: &str,
+        file_name: &str,
+        raw_fd: i32,
+        total_bytes_hint: Option<u64>,
+    ) -> Result<FileSendResult, SyncError> {
+        use std::os::fd::FromRawFd;
+
+        let std_file = unsafe { std::fs::File::from_raw_fd(raw_fd) };
+        self.send_file_from_std_file(transfer_id, file_name, std_file, total_bytes_hint)
+            .await
     }
 
     /// Sends a [`MediaState`] update, enforcing the 128 KB `artwork_jpeg` wire limit.
@@ -259,9 +364,20 @@ impl SyncNode {
         identity: DeviceIdentity,
         plugins: PluginRegistry,
     ) -> Result<Self, SyncError> {
+        let staging_dir = std::env::temp_dir().join("rustylink-incoming");
+        Self::bind_with_staging_dir(bind_addr, identity, plugins, staging_dir).await
+    }
+
+    /// Binds a QUIC server endpoint with a custom incoming `.part` staging directory.
+    pub async fn bind_with_staging_dir(
+        bind_addr: SocketAddr,
+        identity: DeviceIdentity,
+        plugins: PluginRegistry,
+        staging_dir: impl Into<PathBuf>,
+    ) -> Result<Self, SyncError> {
         let trusted_peers = Arc::new(TrustedPeers::new());
         let clipboard_guard = Arc::new(ClipboardGuard::default());
-        let resume_store = Arc::new(FileResumeStore::new());
+        let resume_store = Arc::new(FileResumeStore::with_staging_dir(staging_dir));
 
         let server_config = build_server_config(&identity, Arc::clone(&trusted_peers))?;
         let endpoint = Endpoint::server(server_config, bind_addr)?;
@@ -462,6 +578,7 @@ impl SyncNode {
             control_send: Arc::clone(&send_arc),
             clipboard_guard: Arc::clone(&self.clipboard_guard),
             next_msg_id: Arc::new(AtomicU64::new(2)),
+            plugins: self.plugins.clone(),
         };
 
         spawn_session_loops(
@@ -592,6 +709,7 @@ async fn handle_incoming_connection(
         control_send: Arc::clone(&send_arc),
         clipboard_guard: Arc::clone(&clipboard_guard),
         next_msg_id: Arc::new(AtomicU64::new(2)),
+        plugins: plugins.clone(),
     };
 
     spawn_session_loops(
@@ -792,7 +910,16 @@ fn spawn_session_loops(
                     tokio::spawn(async move {
                         match read_stream_type(&mut recv).await {
                             Ok(StreamType::FileTransfer) => {
-                                match receive_file_stream(&peer_id, send, recv, resume).await {
+                                let progress_plugins = plugins.clone();
+                                match receive_file_stream(
+                                    &peer_id,
+                                    send,
+                                    recv,
+                                    resume,
+                                    progress_plugins,
+                                )
+                                .await
+                                {
                                     Ok(completed) => {
                                         if let Err(err) = plugins
                                             .dispatch_file_received(&peer_id, completed)

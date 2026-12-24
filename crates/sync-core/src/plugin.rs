@@ -12,13 +12,44 @@ use sync_proto::v1::{
 };
 use tokio::sync::RwLock;
 
-/// Completed file received over a dedicated `0x02` file transfer stream.
+/// Completed and SHA-256-verified file staged on disk from a `0x02` file transfer stream.
+///
+/// The receiver leaves the verified `.part` file in place and hands its path to
+/// the platform callback, which owns moving or copying it into final storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletedFileTransfer {
     pub transfer_id: String,
     pub file_name: String,
     pub sha256: String,
-    pub data: Vec<u8>,
+    pub file_path: std::path::PathBuf,
+    pub total_size: u64,
+}
+
+/// Direction of a file transfer progress event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileTransferDirection {
+    Send,
+    Receive,
+}
+
+/// Lifecycle status carried by a file transfer progress event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileTransferStatus {
+    Transferring,
+    Completed,
+    Failed,
+}
+
+/// Progress update for an active outgoing or incoming file transfer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileTransferProgress {
+    pub transfer_id: String,
+    pub file_name: String,
+    pub total_size: u64,
+    pub bytes_transferred: u64,
+    pub sha256: String,
+    pub direction: FileTransferDirection,
+    pub status: FileTransferStatus,
 }
 
 /// Modular feature plugin interface for Tier 1 sync domains.
@@ -71,6 +102,15 @@ pub trait SyncPlugin: Send + Sync {
         &self,
         _peer_id: &str,
         _transfer: CompletedFileTransfer,
+    ) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked with throttled progress updates for outgoing and incoming file transfers.
+    async fn on_transfer_progress(
+        &self,
+        _peer_id: &str,
+        _progress: FileTransferProgress,
     ) -> Result<(), SyncError> {
         Ok(())
     }
@@ -240,6 +280,21 @@ impl PluginRegistry {
         let plugins = self.plugins.read().await.clone();
         for plugin in plugins {
             plugin.on_file_received(peer_id, transfer.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a throttled file transfer progress update to all registered plugins.
+    pub async fn dispatch_transfer_progress(
+        &self,
+        peer_id: &str,
+        progress: FileTransferProgress,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin
+                .on_transfer_progress(peer_id, progress.clone())
+                .await?;
         }
         Ok(())
     }
