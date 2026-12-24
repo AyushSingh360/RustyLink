@@ -52,6 +52,7 @@ data class FileTransferRecord(
     val transferId: String,
     val fileName: String,
     val totalBytes: Long,
+    val bytesTransferred: Long = 0L,
     val sha256: String,
     val direction: Direction,
     val status: Status,

@@ -19,7 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +32,7 @@ import dev.rustylink.android.ui.components.LiquidSectionHeader
 import dev.rustylink.android.ui.components.LiquidStatusChip
 import dev.rustylink.android.ui.theme.LiquidGlassCard
 import dev.rustylink.android.ui.theme.liquidGlassTokens
+import java.util.Locale
 
 @Composable
 fun FilesScreen(
@@ -100,7 +100,7 @@ fun FilesScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text(
-                            text = "Max 100 MB per file · Verified with SHA-256",
+                            text = "Disk-backed streaming · Any file size · Verified with SHA-256",
                             color = tokens.inkMuted,
                             fontSize = 11.sp,
                             maxLines = 2,
@@ -155,11 +155,17 @@ private fun TransferRow(record: FileTransferRecord) {
         FileTransferRecord.Status.FAILED -> tokens.accentRose
         FileTransferRecord.Status.TRANSFERRING -> tokens.accent
     }
-    val percent = when (record.status) {
-        FileTransferRecord.Status.COMPLETED -> 100
-        FileTransferRecord.Status.FAILED -> 100
-        FileTransferRecord.Status.TRANSFERRING -> 50
+    val total = record.totalBytes.coerceAtLeast(0L)
+    val transferred = when {
+        record.status == FileTransferRecord.Status.COMPLETED && total > 0L -> total
+        else -> record.bytesTransferred.coerceAtLeast(0L).let { if (total > 0L) it.coerceAtMost(total) else it }
     }
+    val percent = when {
+        total > 0L -> ((transferred.coerceAtMost(total) * 100L) / total).toInt().coerceIn(0, 100)
+        record.status == FileTransferRecord.Status.COMPLETED -> 100
+        else -> 0
+    }
+    val progressFraction = percent / 100f
 
     Column(
         modifier = Modifier
@@ -185,56 +191,38 @@ private fun TransferRow(record: FileTransferRecord) {
                 text = when (record.status) {
                     FileTransferRecord.Status.COMPLETED -> "Done"
                     FileTransferRecord.Status.FAILED -> "Failed"
-                    FileTransferRecord.Status.TRANSFERRING -> "Sending"
+                    FileTransferRecord.Status.TRANSFERRING ->
+                        if (record.direction == FileTransferRecord.Direction.SEND) "Sending" else "Receiving"
                 },
                 color = statusColor,
             )
         }
-        if (record.status == FileTransferRecord.Status.TRANSFERRING) {
-            LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
-                color = tokens.accent,
-                trackColor = tokens.trackInactive,
-            )
-        } else {
-            LinearProgressIndicator(
-                progress = { 1f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp),
-                color = statusColor,
-                trackColor = tokens.trackInactive,
-            )
+        LinearProgressIndicator(
+            progress = { progressFraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp),
+            color = statusColor,
+            trackColor = tokens.trackInactive,
+        )
+        val detail = when {
+            record.status == FileTransferRecord.Status.TRANSFERRING ->
+                "${formatBytes(transferred)} / ${formatBytes(total)} · $percent%"
+            record.savedLocation != null ->
+                "${formatBytes(total)} · 100% · Saved to ${record.savedLocation}"
+            record.status == FileTransferRecord.Status.FAILED ->
+                "${formatBytes(transferred)} / ${formatBytes(total)} · $percent%"
+            else ->
+                "${formatBytes(total)} · sha256:${record.sha256.take(12)}..."
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val detail = if (record.savedLocation != null) {
-                "${record.totalBytes / 1024} KB · Saved to ${record.savedLocation}"
-            } else {
-                "${record.totalBytes / 1024} KB · sha256:${record.sha256.take(12)}..."
-            }
-            Text(
-                text = detail,
-                color = tokens.inkMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "$percent%",
-                color = tokens.inkSecondary,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-            )
-        }
+        Text(
+            text = detail,
+            color = tokens.inkMuted,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (record.errorMessage != null) {
             Text(
                 text = record.errorMessage,
@@ -243,4 +231,15 @@ private fun TransferRow(record: FileTransferRecord) {
             )
         }
     }
+}
+
+private fun formatBytes(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    if (safe < 1024L) return "$safe B"
+    val kb = safe / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(Locale.US, "%.2f GB", gb)
 }

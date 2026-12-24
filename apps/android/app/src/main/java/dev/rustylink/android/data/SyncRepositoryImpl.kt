@@ -60,8 +60,13 @@ import uniffi.sync_ffi.FfiQuickActionResult
 import uniffi.sync_ffi.FfiReceivedFile
 import uniffi.sync_ffi.FfiRemoteInputEvent
 import uniffi.sync_ffi.FfiRemoteInputKind
+import uniffi.sync_ffi.FfiTransferDirection
+import uniffi.sync_ffi.FfiTransferProgress
+import uniffi.sync_ffi.FfiTransferStatus
 import uniffi.sync_ffi.SyncDaemon
 import uniffi.sync_ffi.SyncEventCallback
+import java.io.File
+import java.io.FileInputStream
 import java.net.URLConnection
 import java.security.MessageDigest
 import java.util.UUID
@@ -73,7 +78,8 @@ class SyncRepositoryImpl(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true }
-    private val daemon = SyncDaemon()
+    private val incomingStagingDir: File = File(context.cacheDir, "incoming").apply { mkdirs() }
+    private val daemon = SyncDaemon.withStagingDir(incomingStagingDir.absolutePath)
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val localDeviceId: String = "android-${Build.MODEL.lowercase().replace(Regex("[^a-z0-9-]"), "-")}"
@@ -187,18 +193,51 @@ class SyncRepositoryImpl(
         }
 
         override fun onFileReceived(peerId: String, file: FfiReceivedFile) {
-            val savedResult = saveToDownloads(file.fileName, file.data)
+            val staged = File(file.filePath)
+            val savedResult = saveToDownloadsFromPath(file.fileName, staged)
+            val existing = _transfers.value.firstOrNull { it.transferId == file.transferId }
+            val totalBytes = if (file.totalSize > 0UL) file.totalSize.toLong() else existing?.totalBytes ?: 0L
             val record = FileTransferRecord(
                 transferId = file.transferId,
                 fileName = file.fileName,
-                totalBytes = file.data.size.toLong(),
+                totalBytes = totalBytes,
+                bytesTransferred = totalBytes,
                 sha256 = file.sha256,
                 direction = FileTransferRecord.Direction.RECEIVE,
                 status = if (savedResult.isSuccess) FileTransferRecord.Status.COMPLETED else FileTransferRecord.Status.FAILED,
                 savedLocation = savedResult.getOrNull(),
                 errorMessage = savedResult.exceptionOrNull()?.message,
             )
-            _transfers.update { listOf(record) + it }
+            upsertTransfer(record)
+        }
+
+        override fun onTransferProgress(peerId: String, progress: FfiTransferProgress) {
+            val existing = _transfers.value.firstOrNull { it.transferId == progress.transferId }
+            val totalBytes = progress.totalSize.toLong().takeIf { it > 0L }
+                ?: existing?.totalBytes
+                ?: 0L
+            val bytes = progress.bytesTransferred.toLong().coerceAtLeast(0L)
+            val direction = when (progress.direction) {
+                FfiTransferDirection.SEND -> FileTransferRecord.Direction.SEND
+                FfiTransferDirection.RECEIVE -> FileTransferRecord.Direction.RECEIVE
+            }
+            val status = when (progress.status) {
+                FfiTransferStatus.TRANSFERRING -> FileTransferRecord.Status.TRANSFERRING
+                FfiTransferStatus.COMPLETED -> FileTransferRecord.Status.COMPLETED
+                FfiTransferStatus.FAILED -> FileTransferRecord.Status.FAILED
+            }
+            val record = FileTransferRecord(
+                transferId = progress.transferId,
+                fileName = progress.fileName.ifBlank { existing?.fileName ?: progress.transferId },
+                totalBytes = totalBytes,
+                bytesTransferred = bytes,
+                sha256 = progress.sha256.ifBlank { existing?.sha256 ?: "" },
+                direction = direction,
+                status = status,
+                savedLocation = existing?.savedLocation,
+                errorMessage = existing?.errorMessage,
+            )
+            upsertTransfer(record)
         }
 
         override fun onMediaState(peerId: String, state: FfiMediaState) {
@@ -397,37 +436,65 @@ class SyncRepositoryImpl(
             runCatching {
                 val peerId = _connectedPeer.value?.deviceId
                     ?: error("No desktop peer connected")
-                val resolved = FileUriReader.readChecked(context.contentResolver, uri).getOrThrow()
+                val source = FileUriReader.resolve(context, uri).getOrThrow()
                 val transferId = "android-tx-${UUID.randomUUID()}"
-                val digest = sha256Hex(resolved.bytes)
 
                 val pending = FileTransferRecord(
                     transferId = transferId,
-                    fileName = resolved.fileName,
-                    totalBytes = resolved.bytes.size.toLong(),
-                    sha256 = digest,
+                    fileName = source.fileName,
+                    totalBytes = source.totalBytes,
+                    bytesTransferred = 0L,
+                    sha256 = "",
                     direction = FileTransferRecord.Direction.SEND,
                     status = FileTransferRecord.Status.TRANSFERRING,
                 )
-                _transfers.update { listOf(pending) + it }
+                upsertTransfer(pending)
 
-                val ack = runCatching {
-                    daemon.sendFileBytes(peerId, transferId, resolved.fileName, resolved.bytes)
-                }.getOrElse { err ->
-                    val failed = pending.copy(
-                        status = FileTransferRecord.Status.FAILED,
-                        errorMessage = err.message ?: "Transfer failed",
+                try {
+                    val ack = runCatching {
+                        val fd = source.detachedFd
+                        if (fd != null) {
+                            daemon.sendFileFromFd(
+                                peerDeviceId = peerId,
+                                transferId = transferId,
+                                fd = fd,
+                                fileName = source.fileName,
+                                mimeType = source.mimeType,
+                                totalBytes = source.totalBytes.toULong(),
+                            )
+                        } else {
+                            val stagedPath = source.stagedPath
+                                ?: error("Unable to read '${source.fileName}' from provider")
+                            daemon.sendFileFromPath(
+                                peerDeviceId = peerId,
+                                transferId = transferId,
+                                filePath = stagedPath,
+                                fileName = source.fileName,
+                                mimeType = source.mimeType,
+                            )
+                        }
+                    }.getOrElse { err ->
+                        val current = _transfers.value.firstOrNull { it.transferId == transferId } ?: pending
+                        upsertTransfer(
+                            current.copy(
+                                status = FileTransferRecord.Status.FAILED,
+                                errorMessage = err.message ?: "Transfer failed",
+                            ),
+                        )
+                        throw err
+                    }
+
+                    val current = _transfers.value.firstOrNull { it.transferId == transferId } ?: pending
+                    val completed = current.copy(
+                        status = if (ack.accepted) FileTransferRecord.Status.COMPLETED else FileTransferRecord.Status.FAILED,
+                        bytesTransferred = if (ack.accepted) source.totalBytes else current.bytesTransferred,
+                        errorMessage = ack.errorMessage.takeIf { !ack.accepted && it.isNotBlank() },
                     )
-                    _transfers.update { list -> list.map { if (it.transferId == transferId) failed else it } }
-                    throw err
+                    upsertTransfer(completed)
+                    completed
+                } finally {
+                    source.stagedPath?.let { runCatching { File(it).delete() } }
                 }
-
-                val completed = pending.copy(
-                    status = if (ack.accepted) FileTransferRecord.Status.COMPLETED else FileTransferRecord.Status.FAILED,
-                    errorMessage = ack.errorMessage.takeIf { !ack.accepted && it.isNotBlank() },
-                )
-                _transfers.update { list -> list.map { if (it.transferId == transferId) completed else it } }
-                completed
             }
         }
 
@@ -574,41 +641,62 @@ class SyncRepositoryImpl(
         _trustedPeer.value = null
     }
 
-    private fun saveToDownloads(rawFileName: String, data: ByteArray): Result<String> = runCatching {
-        val safeName = rawFileName
-            .substringAfterLast('/')
-            .substringAfterLast('\\')
-            .takeIf { it.isNotBlank() && it != "." && it != ".." }
-            ?: "received_file.bin"
-        val mimeType = URLConnection.guessContentTypeFromName(safeName) ?: "application/octet-stream"
-        val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/RustyLink"
-
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Failed to create MediaStore Downloads entry for $safeName")
-
-        try {
-            resolver.openOutputStream(uri)?.use { out ->
-                out.write(data)
-            } ?: error("Failed to open output stream for $safeName")
-
-            val done = ContentValues().apply {
-                put(MediaStore.MediaColumns.IS_PENDING, 0)
+    private fun upsertTransfer(record: FileTransferRecord) {
+        _transfers.update { list ->
+            val idx = list.indexOfFirst { it.transferId == record.transferId }
+            if (idx >= 0) {
+                list.toMutableList().also { it[idx] = record }
+            } else {
+                listOf(record) + list
             }
-            resolver.update(uri, done, null, null)
-            "Downloads/RustyLink/$safeName"
-        } catch (err: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw err
         }
     }
+
+    private fun saveToDownloadsFromPath(rawFileName: String, staged: File): Result<String> =
+        runCatching {
+            val safeName = rawFileName
+                .substringAfterLast('/')
+                .substringAfterLast('\\')
+                .takeIf { it.isNotBlank() && it != "." && it != ".." }
+                ?: "received_file.bin"
+            val mimeType = URLConnection.guessContentTypeFromName(safeName) ?: "application/octet-stream"
+            val relativePath = "${Environment.DIRECTORY_DOWNLOADS}/RustyLink"
+
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Failed to create MediaStore Downloads entry for $safeName")
+
+            try {
+                val buf = ByteArray(64 * 1024)
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(staged).use { input ->
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            out.write(buf, 0, read)
+                        }
+                    }
+                } ?: error("Failed to open output stream for $safeName")
+
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                resolver.update(uri, done, null, null)
+                "Downloads/RustyLink/$safeName"
+            } catch (err: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw err
+            }
+        }.also {
+            runCatching { staged.delete() }
+        }
 
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
