@@ -24,6 +24,8 @@ message Envelope {
     QuickActionResult quick_action_result = 23;
     MirrorControl mirror_control = 24;
     RemoteInputEvent remote_input = 25;
+    OpenUrl open_url = 26;
+    FindMyPhone find_my_phone = 27;
   }
 
   // Reserved for Tier 2/3 extensions (InputEvent, MediaState, FileBrowser, etc.).
@@ -200,6 +202,8 @@ message MirrorControl {
   uint32 max_width = 2;
   uint32 target_fps = 3;
   uint32 bitrate_bps = 4;
+  // Absent defaults to true for backward compatibility with v1 peers.
+  optional bool include_audio = 5;
 
   reserved 50 to 99;
 }
@@ -214,6 +218,18 @@ enum RemoteInputKind {
   KEY_HOME = 6;
   KEY_RECENTS = 7;
   TEXT_COMMIT = 8;
+}
+
+// Desktop-to-phone request to open an http(s) URL in the phone browser.
+message OpenUrl {
+  string request_id = 1;
+  string url = 2;
+}
+
+// Desktop-to-phone request to ring the phone at alarm volume.
+message FindMyPhone {
+  string request_id = 1;
+  bool stop = 2;
 }
 
 message RemoteInputEvent {

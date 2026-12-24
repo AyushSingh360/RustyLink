@@ -1,12 +1,14 @@
 //! Modular `SyncPlugin` trait and plugin registry covering Tier 1 features.
 
 use crate::error::SyncError;
+use crate::stream_audio::AudioFrame;
 use crate::stream_video::VideoFrame;
 use async_trait::async_trait;
 use std::sync::Arc;
 use sync_proto::v1::{
-    ClipboardPayload, DeviceStatus, MediaControl, MediaState, MirrorControl, Notification,
-    NotificationReply, QuickActionList, QuickActionRequest, QuickActionResult, RemoteInputEvent,
+    ClipboardPayload, DeviceStatus, FindMyPhone, MediaControl, MediaState, MirrorControl,
+    Notification, NotificationReply, OpenUrl, QuickActionList, QuickActionRequest,
+    QuickActionResult, RemoteInputEvent,
 };
 use tokio::sync::RwLock;
 
@@ -125,6 +127,25 @@ pub trait SyncPlugin: Send + Sync {
 
     /// Invoked when an incoming `0x03` video stream delivers a decoded `VideoFrame`.
     async fn on_video_frame(&self, _peer_id: &str, _frame: VideoFrame) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when an incoming `0x04` audio stream delivers a decoded `AudioFrame`.
+    async fn on_audio_frame(&self, _peer_id: &str, _frame: AudioFrame) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer requests opening a validated http(s) URL in the browser.
+    async fn on_open_url(&self, _peer_id: &str, _request: OpenUrl) -> Result<(), SyncError> {
+        Ok(())
+    }
+
+    /// Invoked when a peer starts or stops the Find My Phone ringer.
+    async fn on_find_my_phone(
+        &self,
+        _peer_id: &str,
+        _request: FindMyPhone,
+    ) -> Result<(), SyncError> {
         Ok(())
     }
 
@@ -314,6 +335,45 @@ impl PluginRegistry {
         let plugins = self.plugins.read().await.clone();
         for plugin in plugins {
             plugin.on_video_frame(peer_id, frame.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches an `AudioFrame` received over stream `0x04` to all registered plugins.
+    pub async fn dispatch_audio_frame(
+        &self,
+        peer_id: &str,
+        frame: AudioFrame,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_audio_frame(peer_id, frame.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a validated `OpenUrl` request to all registered plugins.
+    pub async fn dispatch_open_url(
+        &self,
+        peer_id: &str,
+        request: OpenUrl,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_open_url(peer_id, request.clone()).await?;
+        }
+        Ok(())
+    }
+
+    /// Dispatches a `FindMyPhone` request to all registered plugins.
+    pub async fn dispatch_find_my_phone(
+        &self,
+        peer_id: &str,
+        request: FindMyPhone,
+    ) -> Result<(), SyncError> {
+        let plugins = self.plugins.read().await.clone();
+        for plugin in plugins {
+            plugin.on_find_my_phone(peer_id, request.clone()).await?;
         }
         Ok(())
     }

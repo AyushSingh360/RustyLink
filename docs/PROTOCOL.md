@@ -17,7 +17,7 @@ Every QUIC connection multiplexes typed streams. Each stream begins with a 1-byt
 | `0x01` | Bidirectional | **Control Stream** | Length-prefixed (`u32` big-endian) `rustylink.sync.v1.Envelope` |
 | `0x02` | Bidirectional | **File Transfer Stream** | Length-prefixed (`u32` big-endian) `Envelope` (`FileOffer`, `FileChunk`, `FileAck`) |
 | `0x03` | Unidirectional | **Video Stream (Tier 3)** | 20-byte big-endian binary header + raw H.264 Annex-B NAL payload (max 2 MB/frame) |
-| `0x04` | Unidirectional | **Audio Stream (Tier 3 Reserved)** | Opus frames with 8-byte PTS header |
+| `0x04` | Unidirectional | **Audio Stream (Tier 3)** | 18-byte big-endian binary header + Opus or PCM payload (max 64 KiB/packet) |
 
 ### Control Stream (`0x01`)
 Opened immediately after QUIC handshake completes. Carries:
@@ -28,7 +28,9 @@ Opened immediately after QUIC handshake completes. Carries:
 - `ClipboardPayload` (includes `source_device_id` and `sha256` for loop prevention)
 - `MediaState` / `MediaControl` (two-way playback metadata, per-app volumes, `artwork_jpeg` capped at 128 KB, and `AUTO_PAUSE_CALL` / `AUTO_RESUME_CALL` call triggers)
 - `QuickActionList` / `QuickActionRequest` / `QuickActionResult` (desktop-allowlisted quick-action IDs only; no arbitrary shell commands)
-- `MirrorControl` / `RemoteInputEvent` (screen mirroring start/stop/keyframe and reliable touch-down/up/key/text input)
+- `MirrorControl` / `RemoteInputEvent` (screen mirroring start/stop/keyframe and reliable touch-down/up/key/text input; `MirrorControl.include_audio` defaults to `true` when absent)
+- `OpenUrl` (desktop-to-phone request to open a validated `http://` or `https://` URL; max 2048 bytes)
+- `FindMyPhone` (start or stop the alarm-volume phone ringer)
 
 ### Video Stream (`0x03`)
 Unidirectional QUIC stream opened by the mirroring sender. After the 1-byte `0x03` stream type header, each frame has a **20-byte big-endian binary header**:
@@ -43,6 +45,24 @@ Unidirectional QUIC stream opened by the mirroring sender. After the 1-byte `0x0
 | `8` | 8 | `u64` | `pts_us` (presentation timestamp in microseconds) |
 | `16` | 4 | `u32` | `payload_len` (max `2,097,152` bytes / 2 MiB) |
 | `20` | `payload_len` | `bytes` | Raw Annex-B NAL unit bytes |
+
+### Audio Stream (`0x04`)
+Unidirectional QUIC stream opened by the mirroring sender when `MirrorControl.include_audio` is not explicitly `false`. After the 1-byte `0x04` stream type header, each packet has an **18-byte big-endian binary header**:
+
+| Offset | Size | Type | Field |
+| :--- | :--- | :--- | :--- |
+| `0` | 1 | `u8` | `codec` (`1` = Opus, `2` = PCM signed 16-bit little-endian interleaved) |
+| `1` | 1 | `u8` | `channels` (`1`–`8`; default `2`) |
+| `2` | 4 | `u32` | `sample_rate` in Hz (`8,000`–`192,000`; default `48,000`) |
+| `6` | 8 | `u64` | `pts_us` (presentation timestamp in microseconds) |
+| `14` | 4 | `u32` | `payload_len` (`1`–`65,536` bytes; max 64 KiB) |
+| `18` | `payload_len` | `bytes` | Raw codec payload (Opus packet without CSD, or 20 ms stereo PCM = 3,840 bytes) |
+
+Encode/decode rules:
+- Reject unknown codec IDs, zero or out-of-range channels, sample rates outside 8–192 kHz, empty payloads, and payloads over 64 KiB.
+- Reject truncated or oversized headers; read payloads incrementally so a forged length cannot force a large allocation.
+- The sender keeps a bounded capacity-8 drop-oldest queue. Audio always stays real-time and never blocks behind video; dropped frames are counted.
+- 20 ms stereo 48 kHz PCM frames are 960 sample frames × 2 channels × 2 bytes = 3,840 bytes.
 
 ### Unreliable Remote Input Datagrams (`0x02` Tag)
 High-frequency `RemoteInputKind::TOUCH_MOVE` events are sent as QUIC unreliable datagrams (`0x02` 1-byte tag followed by Protobuf-encoded `RemoteInputEvent`), falling back to Control Stream `0x01` if datagrams are disabled.

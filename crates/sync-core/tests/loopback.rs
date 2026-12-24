@@ -798,13 +798,21 @@ async fn media_and_quick_actions_round_trip_and_artwork_limit() {
 
 #[tokio::test]
 async fn mirror_video_stream_and_remote_input_datagram_round_trip() {
-    use sync_core::{VideoFrame, VIDEO_CODEC_H264, VIDEO_FLAG_CONFIG, VIDEO_FLAG_KEYFRAME};
-    use sync_proto::v1::{MirrorAction, MirrorControl, RemoteInputEvent, RemoteInputKind};
+    use sync_core::{
+        AudioFrame, VideoFrame, PCM_20MS_STEREO_BYTES, VIDEO_CODEC_H264, VIDEO_FLAG_CONFIG,
+        VIDEO_FLAG_KEYFRAME,
+    };
+    use sync_proto::v1::{
+        FindMyPhone, MirrorAction, MirrorControl, OpenUrl, RemoteInputEvent, RemoteInputKind,
+    };
 
     struct MirrorTestPlugin {
         ctrl_tx: mpsc::UnboundedSender<MirrorControl>,
         video_tx: mpsc::UnboundedSender<VideoFrame>,
         input_tx: mpsc::UnboundedSender<RemoteInputEvent>,
+        audio_tx: mpsc::UnboundedSender<AudioFrame>,
+        open_url_tx: mpsc::UnboundedSender<OpenUrl>,
+        find_phone_tx: mpsc::UnboundedSender<FindMyPhone>,
     }
 
     #[async_trait]
@@ -835,29 +843,60 @@ async fn mirror_video_stream_and_remote_input_datagram_round_trip() {
             let _ = self.input_tx.send(event);
             Ok(())
         }
+
+        async fn on_audio_frame(&self, _peer_id: &str, frame: AudioFrame) -> Result<(), SyncError> {
+            let _ = self.audio_tx.send(frame);
+            Ok(())
+        }
+
+        async fn on_open_url(&self, _peer_id: &str, request: OpenUrl) -> Result<(), SyncError> {
+            let _ = self.open_url_tx.send(request);
+            Ok(())
+        }
+
+        async fn on_find_my_phone(
+            &self,
+            _peer_id: &str,
+            request: FindMyPhone,
+        ) -> Result<(), SyncError> {
+            let _ = self.find_phone_tx.send(request);
+            Ok(())
+        }
     }
 
     let (d_ctrl_tx, _) = mpsc::unbounded_channel();
     let (d_video_tx, mut d_video_rx) = mpsc::unbounded_channel();
     let (d_input_tx, _) = mpsc::unbounded_channel();
+    let (d_audio_tx, mut d_audio_rx) = mpsc::unbounded_channel();
+    let (d_open_url_tx, mut d_open_url_rx) = mpsc::unbounded_channel();
+    let (d_find_phone_tx, _) = mpsc::unbounded_channel();
     let d_plugins = PluginRegistry::new();
     d_plugins
         .register(Arc::new(MirrorTestPlugin {
             ctrl_tx: d_ctrl_tx,
             video_tx: d_video_tx,
             input_tx: d_input_tx,
+            audio_tx: d_audio_tx,
+            open_url_tx: d_open_url_tx,
+            find_phone_tx: d_find_phone_tx,
         }))
         .await;
 
     let (p_ctrl_tx, mut p_ctrl_rx) = mpsc::unbounded_channel();
     let (p_video_tx, _) = mpsc::unbounded_channel();
     let (p_input_tx, mut p_input_rx) = mpsc::unbounded_channel();
+    let (p_audio_tx, _) = mpsc::unbounded_channel();
+    let (p_open_url_tx, _) = mpsc::unbounded_channel();
+    let (p_find_phone_tx, mut p_find_phone_rx) = mpsc::unbounded_channel();
     let p_plugins = PluginRegistry::new();
     p_plugins
         .register(Arc::new(MirrorTestPlugin {
             ctrl_tx: p_ctrl_tx,
             video_tx: p_video_tx,
             input_tx: p_input_tx,
+            audio_tx: p_audio_tx,
+            open_url_tx: p_open_url_tx,
+            find_phone_tx: p_find_phone_tx,
         }))
         .await;
 
@@ -897,6 +936,7 @@ async fn mirror_video_stream_and_remote_input_datagram_round_trip() {
             max_width: 720,
             target_fps: 60,
             bitrate_bps: 6_000_000,
+            include_audio: Some(true),
         })
         .await
         .expect("send mirror control");
@@ -907,6 +947,58 @@ async fn mirror_video_stream_and_remote_input_datagram_round_trip() {
         .expect("ctrl recv");
     assert_eq!(got_ctrl.action, MirrorAction::StartMirror as i32);
     assert_eq!(got_ctrl.max_width, 720);
+    assert_eq!(got_ctrl.include_audio, Some(true));
+
+    // Audio stream 0x04 delivers 20 ms PCM frames; OpenUrl/FindMyPhone use control stream.
+    let audio_sender = phone_sess
+        .start_audio_stream()
+        .await
+        .expect("start audio stream");
+    audio_sender
+        .push(AudioFrame::pcm_20ms(20_000, vec![0x22; PCM_20MS_STEREO_BYTES]).expect("pcm frame"))
+        .expect("push audio frame");
+    let got_audio = tokio::time::timeout(Duration::from_secs(5), d_audio_rx.recv())
+        .await
+        .expect("audio timeout")
+        .expect("audio recv");
+    assert_eq!(got_audio.pts_us, 20_000);
+    assert_eq!(got_audio.payload.len(), PCM_20MS_STEREO_BYTES);
+    audio_sender.close();
+
+    phone_sess
+        .send_open_url(OpenUrl {
+            request_id: "open-1".to_string(),
+            url: "https://example.com/path".to_string(),
+        })
+        .await
+        .expect("send valid open_url");
+    assert!(phone_sess
+        .send_open_url(OpenUrl {
+            request_id: "open-bad".to_string(),
+            url: "https://example.com/\\".to_string(),
+        })
+        .await
+        .is_err());
+    let got_open = tokio::time::timeout(Duration::from_secs(5), d_open_url_rx.recv())
+        .await
+        .expect("open_url timeout")
+        .expect("open_url recv");
+    assert_eq!(got_open.request_id, "open-1");
+    assert!(d_open_url_rx.try_recv().is_err());
+
+    desktop_sess
+        .send_find_my_phone(FindMyPhone {
+            request_id: "find-1".to_string(),
+            stop: false,
+        })
+        .await
+        .expect("send find_my_phone");
+    let got_find = tokio::time::timeout(Duration::from_secs(5), p_find_phone_rx.recv())
+        .await
+        .expect("find_my_phone timeout")
+        .expect("find_my_phone recv");
+    assert_eq!(got_find.request_id, "find-1");
+    assert!(!got_find.stop);
 
     // 2. Phone starts video stream and pushes SPS/PPS config + keyframe
     let video_q = phone_sess

@@ -9,13 +9,15 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 use sync_core::{
-    CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry, SyncError, SyncNode,
-    SyncPlugin, TofuQrPayload, VideoFrame, VideoSendQueue, VIDEO_CODEC_H264,
+    AudioFrame, AudioSendQueue, CompletedFileTransfer, DeviceIdentity, PeerSession, PluginRegistry,
+    SyncError, SyncNode, SyncPlugin, TofuQrPayload, VideoFrame, VideoSendQueue, AUDIO_CODEC_OPUS,
+    AUDIO_CODEC_PCM_I16_LE, MAX_AUDIO_FRAME_BYTES, VIDEO_CODEC_H264,
 };
 use sync_proto::v1::{
-    AppVolume, ClipboardPayload, DeviceStatus, FileAck, MediaAction, MediaControl, MediaState,
-    MirrorAction, MirrorControl, Notification, NotificationReply, QuickActionItem, QuickActionList,
-    QuickActionRequest, QuickActionResult, RemoteInputEvent, RemoteInputKind,
+    AppVolume, ClipboardPayload, DeviceStatus, FileAck, FindMyPhone, MediaAction, MediaControl,
+    MediaState, MirrorAction, MirrorControl, Notification, NotificationReply, OpenUrl,
+    QuickActionItem, QuickActionList, QuickActionRequest, QuickActionResult, RemoteInputEvent,
+    RemoteInputKind,
 };
 use tokio::runtime::{Builder as RuntimeBuilder, Handle, Runtime};
 use tokio::sync::RwLock;
@@ -533,6 +535,7 @@ pub struct FfiMirrorControl {
     pub max_width: u32,
     pub target_fps: u32,
     pub bitrate_bps: u32,
+    pub include_audio: bool,
 }
 
 impl From<MirrorControl> for FfiMirrorControl {
@@ -543,6 +546,7 @@ impl From<MirrorControl> for FfiMirrorControl {
             max_width: c.max_width,
             target_fps: c.target_fps,
             bitrate_bps: c.bitrate_bps,
+            include_audio: c.include_audio.unwrap_or(true),
         }
     }
 }
@@ -555,6 +559,84 @@ impl From<FfiMirrorControl> for MirrorControl {
             max_width: c.max_width,
             target_fps: c.target_fps,
             bitrate_bps: c.bitrate_bps,
+            include_audio: Some(c.include_audio),
+        }
+    }
+}
+
+/// Audio frame codec identifier (`0x04` stream).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiAudioCodec {
+    PcmI16Le,
+    Opus,
+}
+
+impl FfiAudioCodec {
+    fn from_codec_id(codec: u8) -> Self {
+        match codec {
+            AUDIO_CODEC_OPUS => Self::Opus,
+            _ => Self::PcmI16Le,
+        }
+    }
+
+    fn codec_id(self) -> u8 {
+        match self {
+            Self::Opus => AUDIO_CODEC_OPUS,
+            Self::PcmI16Le => AUDIO_CODEC_PCM_I16_LE,
+        }
+    }
+}
+
+/// Decoded audio frame received over stream `0x04`.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiAudioFrame {
+    pub codec: FfiAudioCodec,
+    pub channels: u8,
+    pub sample_rate: u32,
+    pub pts_us: u64,
+    pub payload: Vec<u8>,
+}
+
+impl From<AudioFrame> for FfiAudioFrame {
+    fn from(frame: AudioFrame) -> Self {
+        Self {
+            codec: FfiAudioCodec::from_codec_id(frame.codec),
+            channels: frame.channels,
+            sample_rate: frame.sample_rate,
+            pts_us: frame.pts_us,
+            payload: frame.payload,
+        }
+    }
+}
+
+/// Phone-to-desktop request to open an http(s) URL.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiOpenUrl {
+    pub request_id: String,
+    pub url: String,
+}
+
+impl From<OpenUrl> for FfiOpenUrl {
+    fn from(request: OpenUrl) -> Self {
+        Self {
+            request_id: request.request_id,
+            url: request.url,
+        }
+    }
+}
+
+/// Desktop-to-phone Find My Phone start/stop request.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct FfiFindMyPhone {
+    pub request_id: String,
+    pub stop: bool,
+}
+
+impl From<FindMyPhone> for FfiFindMyPhone {
+    fn from(request: FindMyPhone) -> Self {
+        Self {
+            request_id: request.request_id,
+            stop: request.stop,
         }
     }
 }
@@ -683,6 +765,15 @@ pub trait SyncEventCallback: Send + Sync {
     /// Invoked when a remote peer sends a screen-mirroring remote input event.
     fn on_remote_input(&self, peer_id: String, event: FfiRemoteInputEvent);
 
+    /// Invoked when an incoming `0x04` audio stream delivers a frame.
+    fn on_audio_frame(&self, peer_id: String, frame: FfiAudioFrame);
+
+    /// Invoked when a peer asks the desktop to open an http(s) URL.
+    fn on_open_url(&self, peer_id: String, request: FfiOpenUrl);
+
+    /// Invoked when a peer starts or stops the Find My Phone ringer.
+    fn on_find_my_phone(&self, peer_id: String, request: FfiFindMyPhone);
+
     /// Invoked when a background daemon task encounters a non-fatal transport/accept error.
     fn on_error(&self, reason: String);
 }
@@ -732,6 +823,18 @@ enum CallbackEvent {
     RemoteInput {
         peer_id: String,
         event: FfiRemoteInputEvent,
+    },
+    AudioFrame {
+        peer_id: String,
+        frame: FfiAudioFrame,
+    },
+    OpenUrl {
+        peer_id: String,
+        request: FfiOpenUrl,
+    },
+    FindMyPhone {
+        peer_id: String,
+        request: FfiFindMyPhone,
     },
     Error(String),
     Shutdown,
@@ -870,6 +973,30 @@ impl SyncPlugin for FfiBridgePlugin {
         });
         Ok(())
     }
+
+    async fn on_audio_frame(&self, peer_id: &str, frame: AudioFrame) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::AudioFrame {
+            peer_id: peer_id.to_string(),
+            frame: frame.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_open_url(&self, peer_id: &str, request: OpenUrl) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::OpenUrl {
+            peer_id: peer_id.to_string(),
+            request: request.into(),
+        });
+        Ok(())
+    }
+
+    async fn on_find_my_phone(&self, peer_id: &str, request: FindMyPhone) -> Result<(), SyncError> {
+        let _ = self.cb_tx.send(CallbackEvent::FindMyPhone {
+            peer_id: peer_id.to_string(),
+            request: request.into(),
+        });
+        Ok(())
+    }
 }
 
 enum LifecycleState {
@@ -884,6 +1011,7 @@ struct DaemonState {
     node: Arc<SyncNode>,
     sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
     video_queues: Mutex<HashMap<String, VideoSendQueue>>,
+    audio_queues: Mutex<HashMap<String, AudioSendQueue>>,
     cb_tx: Mutex<Option<mpsc::Sender<CallbackEvent>>>,
     cb_thread: Mutex<Option<JoinHandle<()>>>,
     accept_task: Mutex<Option<TokioJoinHandle<()>>>,
@@ -892,6 +1020,11 @@ struct DaemonState {
 impl DaemonState {
     fn shutdown(&self) {
         if let Ok(mut queues) = self.video_queues.lock() {
+            for (_, q) in queues.drain() {
+                q.close();
+            }
+        }
+        if let Ok(mut queues) = self.audio_queues.lock() {
             for (_, q) in queues.drain() {
                 q.close();
             }
@@ -1283,6 +1416,42 @@ impl SyncDaemon {
         })
     }
 
+    /// Validates and sends an `OpenUrl` request to the desktop peer.
+    pub fn send_open_url(
+        &self,
+        peer_device_id: String,
+        request: FfiOpenUrl,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("request.request_id", &request.request_id)?;
+        self.run_with_session(&peer_device_id, |session| async move {
+            session
+                .send_open_url(OpenUrl {
+                    request_id: request.request_id,
+                    url: request.url,
+                })
+                .await?;
+            Ok(())
+        })
+    }
+
+    /// Sends a `FindMyPhone` start/stop request to the phone peer.
+    pub fn send_find_my_phone(
+        &self,
+        peer_device_id: String,
+        request: FfiFindMyPhone,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("request.request_id", &request.request_id)?;
+        self.run_with_session(&peer_device_id, move |session| async move {
+            session
+                .send_find_my_phone(FindMyPhone {
+                    request_id: request.request_id,
+                    stop: request.stop,
+                })
+                .await?;
+            Ok(())
+        })
+    }
+
     /// Opens an outgoing `0x03` QUIC video stream and bounded send queue for `peer_device_id`.
     pub fn start_video_stream(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
         validate_non_empty("peer_device_id", &peer_device_id)?;
@@ -1361,10 +1530,88 @@ impl SyncDaemon {
         Ok(())
     }
 
+    /// Opens an outgoing `0x04` QUIC audio stream backed by a bounded queue for `peer_device_id`.
+    pub fn start_audio_stream(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        let peer_key = peer_device_id.clone();
+        let sender = self.run_with_session(&peer_device_id, |session| async move {
+            session
+                .start_audio_stream()
+                .await
+                .map_err(FfiSyncError::from)
+        })?;
+        let state = self.active_state()?;
+        let mut guard = state
+            .audio_queues
+            .lock()
+            .map_err(|_| FfiSyncError::Closed)?;
+        if let Some(old) = guard.insert(peer_key, sender) {
+            old.close();
+        }
+        Ok(())
+    }
+
+    /// Enqueues a 20 ms PCM or raw Opus frame onto the active `0x04` stream.
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_audio_frame(
+        &self,
+        peer_device_id: String,
+        codec: FfiAudioCodec,
+        channels: u8,
+        sample_rate: u32,
+        pts_us: u64,
+        payload: Vec<u8>,
+    ) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        if payload.is_empty() || payload.len() > MAX_AUDIO_FRAME_BYTES {
+            return Err(FfiSyncError::InvalidArgument {
+                reason: format!("audio payload must be 1..={MAX_AUDIO_FRAME_BYTES} bytes"),
+            });
+        }
+        let frame = AudioFrame {
+            codec: codec.codec_id(),
+            channels,
+            sample_rate,
+            pts_us,
+            payload,
+        };
+        frame.encode_packet()?;
+        let state = self.active_state()?;
+        let sender = {
+            let guard = state
+                .audio_queues
+                .lock()
+                .map_err(|_| FfiSyncError::Closed)?;
+            guard
+                .get(&peer_device_id)
+                .cloned()
+                .ok_or_else(|| FfiSyncError::Protocol {
+                    reason: format!("audio stream not started for peer '{peer_device_id}'"),
+                })?
+        };
+        sender.push(frame)?;
+        Ok(())
+    }
+
+    /// Closes the active outgoing `0x04` audio stream for `peer_device_id`.
+    pub fn stop_audio_stream(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
+        validate_non_empty("peer_device_id", &peer_device_id)?;
+        let state = self.active_state()?;
+        let mut guard = state
+            .audio_queues
+            .lock()
+            .map_err(|_| FfiSyncError::Closed)?;
+        if let Some(sender) = guard.remove(&peer_device_id) {
+            sender.close();
+        }
+        Ok(())
+    }
+
     /// Closes and removes a single connected peer session.
     pub fn disconnect_peer(&self, peer_device_id: String) -> Result<(), FfiSyncError> {
         validate_non_empty("peer_device_id", &peer_device_id)?;
         let _ = self.stop_video_stream(peer_device_id.clone());
+        let _ = self.stop_audio_stream(peer_device_id.clone());
         self.run_with_state(|state| async move {
             let mut guard = state.sessions.write().await;
             let session = guard
@@ -1464,6 +1711,7 @@ impl SyncDaemon {
             node,
             sessions,
             video_queues: Mutex::new(HashMap::new()),
+            audio_queues: Mutex::new(HashMap::new()),
             cb_tx: Mutex::new(Some(cb_tx)),
             cb_thread: Mutex::new(Some(cb_thread)),
             accept_task: Mutex::new(Some(accept_task)),
@@ -1576,6 +1824,15 @@ fn spawn_callback_dispatcher(
                     CallbackEvent::RemoteInput { peer_id, event } => {
                         callback.on_remote_input(peer_id, event);
                     }
+                    CallbackEvent::AudioFrame { peer_id, frame } => {
+                        callback.on_audio_frame(peer_id, frame);
+                    }
+                    CallbackEvent::OpenUrl { peer_id, request } => {
+                        callback.on_open_url(peer_id, request);
+                    }
+                    CallbackEvent::FindMyPhone { peer_id, request } => {
+                        callback.on_find_my_phone(peer_id, request);
+                    }
                     CallbackEvent::Error(reason) => callback.on_error(reason),
                     CallbackEvent::Shutdown => {}
                 }));
@@ -1640,6 +1897,9 @@ mod tests {
         quick_action_results: Mutex<Vec<(String, FfiQuickActionResult)>>,
         mirror_controls: Mutex<Vec<(String, FfiMirrorControl)>>,
         remote_inputs: Mutex<Vec<(String, FfiRemoteInputEvent)>>,
+        audio_frames: Mutex<Vec<(String, FfiAudioFrame)>>,
+        open_urls: Mutex<Vec<(String, FfiOpenUrl)>>,
+        find_my_phones: Mutex<Vec<(String, FfiFindMyPhone)>>,
         errors: Mutex<Vec<String>>,
         notify_count: AtomicUsize,
     }
@@ -1719,6 +1979,24 @@ mod tests {
         fn on_remote_input(&self, peer_id: String, event: FfiRemoteInputEvent) {
             if let Ok(mut guard) = self.events.remote_inputs.lock() {
                 guard.push((peer_id, event));
+            }
+        }
+
+        fn on_audio_frame(&self, peer_id: String, frame: FfiAudioFrame) {
+            if let Ok(mut guard) = self.events.audio_frames.lock() {
+                guard.push((peer_id, frame));
+            }
+        }
+
+        fn on_open_url(&self, peer_id: String, request: FfiOpenUrl) {
+            if let Ok(mut guard) = self.events.open_urls.lock() {
+                guard.push((peer_id, request));
+            }
+        }
+
+        fn on_find_my_phone(&self, peer_id: String, request: FfiFindMyPhone) {
+            if let Ok(mut guard) = self.events.find_my_phones.lock() {
+                guard.push((peer_id, request));
             }
         }
 
@@ -2080,16 +2358,82 @@ mod tests {
                 max_width: 720,
                 target_fps: 60,
                 bitrate_bps: 6_000_000,
+                include_audio: true,
             },
         )
         .expect("send_mirror_control");
 
         assert!(wait_until(Duration::from_secs(5), || {
-            phone_events
-                .mirror_controls
-                .lock()
-                .is_ok_and(|v| v.len() == 1)
+            phone_events.mirror_controls.lock().is_ok_and(|v| {
+                v.len() == 1
+                    && v[0].1.action == FfiMirrorAction::StartMirror
+                    && v[0].1.include_audio
+            })
         }));
+
+        pc.send_find_my_phone(
+            "phone-mirror-ffi".to_string(),
+            FfiFindMyPhone {
+                request_id: "ring-1".to_string(),
+                stop: false,
+            },
+        )
+        .expect("send_find_my_phone");
+        assert!(wait_until(Duration::from_secs(5), || {
+            phone_events
+                .find_my_phones
+                .lock()
+                .is_ok_and(|v| v.len() == 1 && !v[0].1.stop)
+        }));
+
+        assert!(matches!(
+            phone.send_open_url(
+                "pc-mirror-ffi".to_string(),
+                FfiOpenUrl {
+                    request_id: "bad-url".to_string(),
+                    url: "https://example.com/\"".to_string(),
+                },
+            ),
+            Err(FfiSyncError::Protocol { .. })
+        ));
+        phone
+            .send_open_url(
+                "pc-mirror-ffi".to_string(),
+                FfiOpenUrl {
+                    request_id: "url-1".to_string(),
+                    url: "https://example.com/rustylink".to_string(),
+                },
+            )
+            .expect("send_open_url");
+        assert!(wait_until(Duration::from_secs(5), || {
+            pc_events
+                .open_urls
+                .lock()
+                .is_ok_and(|v| v.len() == 1 && v[0].1.request_id == "url-1")
+        }));
+
+        phone
+            .start_audio_stream("pc-mirror-ffi".to_string())
+            .expect("start_audio_stream");
+        phone
+            .push_audio_frame(
+                "pc-mirror-ffi".to_string(),
+                FfiAudioCodec::PcmI16Le,
+                2,
+                48_000,
+                20_000,
+                vec![7u8; sync_core::PCM_20MS_STEREO_BYTES],
+            )
+            .expect("push_audio_frame");
+
+        assert!(wait_until(Duration::from_secs(5), || {
+            pc_events.audio_frames.lock().is_ok_and(|v| {
+                v.len() == 1 && v[0].1.payload.len() == sync_core::PCM_20MS_STEREO_BYTES
+            })
+        }));
+        phone
+            .stop_audio_stream("pc-mirror-ffi".to_string())
+            .expect("stop_audio_stream");
 
         phone
             .start_video_stream("pc-mirror-ffi".to_string())

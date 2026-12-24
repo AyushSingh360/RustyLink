@@ -133,6 +133,7 @@ mod tests {
                 max_width: 720,
                 target_fps: 60,
                 bitrate_bps: 6_000_000,
+                include_audio: Some(true),
             })),
         };
         assert_eq!(

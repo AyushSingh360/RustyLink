@@ -6,11 +6,13 @@ use crate::framing::{
     now_millis, read_envelope, read_envelope_with_limit, read_stream_type, write_envelope,
     write_stream_type, StreamType, MAX_HANDSHAKE_FRAME_BYTES,
 };
+use crate::open_url::validate_open_url;
 use crate::pairing::{
     cert_fingerprint, DeviceIdentity, PinnedServerCertVerifier, TofuClientCertVerifier,
     TofuQrPayload, TrustedPeers,
 };
 use crate::plugin::PluginRegistry;
+use crate::stream_audio::{read_audio_frame, run_audio_sender, AudioSendQueue};
 use crate::stream_video::{read_video_frame, run_video_sender, VideoSendQueue};
 use crate::transfer::{receive_file_stream, send_file_stream, FileResumeStore};
 use crate::{MAX_MEDIA_ARTWORK_BYTES, PROTOCOL_VERSION};
@@ -26,9 +28,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use sync_proto::v1::{
-    envelope, ClipboardPayload, DeviceStatus, Envelope, FileAck, Handshake, MediaControl,
-    MediaState, MirrorControl, Notification, NotificationReply, Ping, QuickActionList,
-    QuickActionRequest, QuickActionResult, RemoteInputEvent, RemoteInputKind,
+    envelope, ClipboardPayload, DeviceStatus, Envelope, FileAck, FindMyPhone, Handshake,
+    MediaControl, MediaState, MirrorControl, Notification, NotificationReply, OpenUrl, Ping,
+    QuickActionList, QuickActionRequest, QuickActionResult, RemoteInputEvent, RemoteInputKind,
 };
 use tokio::sync::{mpsc, Mutex};
 use tracing::{debug, warn};
@@ -179,6 +181,18 @@ impl PeerSession {
             .await
     }
 
+    /// Validates and sends an [`OpenUrl`] request over the control stream.
+    pub async fn send_open_url(&self, mut request: OpenUrl) -> Result<(), SyncError> {
+        request.url = validate_open_url(&request.url)?.to_string();
+        self.send_control(envelope::Payload::OpenUrl(request)).await
+    }
+
+    /// Sends a [`FindMyPhone`] start/stop request over the control stream.
+    pub async fn send_find_my_phone(&self, request: FindMyPhone) -> Result<(), SyncError> {
+        self.send_control(envelope::Payload::FindMyPhone(request))
+            .await
+    }
+
     /// Sends a [`RemoteInputEvent`], routing high-frequency `TOUCH_MOVE` over QUIC
     /// unreliable datagrams (`0x02` tag) with automatic fallback to control stream `0x01`.
     pub async fn send_remote_input(&self, event: RemoteInputEvent) -> Result<(), SyncError> {
@@ -193,6 +207,19 @@ impl PeerSession {
         }
         self.send_control(envelope::Payload::RemoteInput(event))
             .await
+    }
+
+    /// Opens a unidirectional `0x04` QUIC audio stream backed by a bounded drop-oldest queue.
+    pub async fn start_audio_stream(&self) -> Result<AudioSendQueue, SyncError> {
+        let send = self.connection.open_uni().await?;
+        let queue = AudioSendQueue::default();
+        let queue_task = queue.clone();
+        tokio::spawn(async move {
+            if let Err(err) = run_audio_sender(send, queue_task).await {
+                debug!("audio stream sender ended: {err}");
+            }
+        });
+        Ok(queue)
     }
 
     /// Opens a unidirectional `0x03` QUIC video stream backed by a bounded [`VideoSendQueue`].
@@ -719,6 +746,23 @@ fn spawn_session_loops(
                                     warn!("remote_input plugin error: {err}");
                                 }
                             }
+                            envelope::Payload::OpenUrl(request) => {
+                                if validate_open_url(&request.url).is_err() {
+                                    warn!("dropped invalid open_url from {ctrl_peer}");
+                                } else if let Err(err) =
+                                    ctrl_plugins.dispatch_open_url(&ctrl_peer, request).await
+                                {
+                                    warn!("open_url plugin error: {err}");
+                                }
+                            }
+                            envelope::Payload::FindMyPhone(request) => {
+                                if let Err(err) = ctrl_plugins
+                                    .dispatch_find_my_phone(&ctrl_peer, request)
+                                    .await
+                                {
+                                    warn!("find_my_phone plugin error: {err}");
+                                }
+                            }
                             _ => {
                                 debug!("ignoring non-control payload on control stream");
                             }
@@ -779,7 +823,7 @@ fn spawn_session_loops(
         }
     });
 
-    // Unidirectional stream loop (video stream 0x03)
+    // Unidirectional stream loop (video 0x03 / audio 0x04)
     let uni_conn = connection.clone();
     let uni_peer = peer_device_id.clone();
     let uni_plugins = plugins.clone();
@@ -803,6 +847,22 @@ fn spawn_session_loops(
                                     Ok(None) => break,
                                     Err(err) => {
                                         debug!("video stream read ended for {peer_id}: {err}");
+                                        break;
+                                    }
+                                }
+                            },
+                            Ok(StreamType::Audio) => loop {
+                                match read_audio_frame(&mut recv).await {
+                                    Ok(Some(frame)) => {
+                                        if let Err(err) =
+                                            plugins.dispatch_audio_frame(&peer_id, frame).await
+                                        {
+                                            warn!("audio plugin error: {err}");
+                                        }
+                                    }
+                                    Ok(None) => break,
+                                    Err(err) => {
+                                        debug!("audio stream read ended for {peer_id}: {err}");
                                         break;
                                     }
                                 }
