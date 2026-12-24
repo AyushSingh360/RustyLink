@@ -1,4 +1,4 @@
-import { Check, Clock, Copy, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { Check, Clock, Copy, Eye, EyeOff, KeyRound, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { useEffect, useMemo, useState } from "react";
 import { isTauriRuntime } from "../lib/tauriSync";
@@ -31,7 +31,13 @@ export function QrPairingModal({
   onRegeneratePin,
 }: QrPairingModalProps) {
   const [copiedJson, setCopiedJson] = useState(false);
+  const [showPin, setShowPin] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Reset PIN reveal state whenever the modal opens, closes, or the payload changes.
+  useEffect(() => {
+    setShowPin(false);
+  }, [open, payload]);
 
   useEffect(() => {
     if (!open) return;
@@ -142,8 +148,18 @@ export function QrPairingModal({
             <div className="flex items-center gap-1.5 rounded-full px-3 py-1 glass-pill-active">
               <KeyRound className="h-3.5 w-3.5 text-accent-primary" />
               <span className="font-mono text-xs font-semibold tracking-widest text-ink-primary">
-                PIN {payload ? payload.one_time_pin : "------"}
+                PIN {payload ? (showPin ? payload.one_time_pin : "\u2022\u2022\u2022\u2022\u2022\u2022") : "------"}
               </span>
+              <button
+                type="button"
+                onClick={() => setShowPin((v) => !v)}
+                disabled={!payload}
+                aria-label={showPin ? "Hide pairing PIN" : "Show pairing PIN"}
+                title={showPin ? "Hide PIN" : "Show PIN"}
+                className="text-ink-secondary hover:text-ink-primary disabled:opacity-40"
+              >
+                {showPin ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
             </div>
 
             <div className="flex items-center gap-2 text-[11px]">

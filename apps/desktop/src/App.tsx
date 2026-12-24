@@ -507,6 +507,7 @@ export function App() {
                 onDisconnect={() => void handleDisconnect()}
                 onOpenQrModal={() => void handleOpenQrModal()}
                 onOpenMirrorModal={() => setMirrorModalOpen(true)}
+                onError={(message) => setErrorBanner(message)}
               />
             </div>
 

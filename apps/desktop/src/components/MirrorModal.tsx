@@ -5,13 +5,18 @@ import {
   RefreshCw,
   Send,
   Square,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  parseAudioPacketHeader,
   requestMirrorKeyframeIpc,
   sendRemoteInputIpc,
+  startMirrorAudioIpc,
   startMirrorStreamIpc,
+  stopMirrorAudioIpc,
   stopMirrorStreamIpc,
 } from "../lib/tauriSync";
 import { RemoteInputKindCode } from "../types/sync";
@@ -20,6 +25,9 @@ const VIDEO_HEADER_BYTES = 20;
 const VIDEO_FLAG_CONFIG = 0x01;
 const VIDEO_FLAG_KEYFRAME = 0x02;
 const MOVE_THROTTLE_MS = 16;
+const AUDIO_CODEC_OPUS = 1;
+const AUDIO_CODEC_PCM_I16_LE = 2;
+const AUDIO_JITTER_CLAMP_SEC = 0.12;
 
 interface MirrorModalProps {
   open: boolean;
@@ -43,7 +51,20 @@ export function MirrorModal({
   const isDraggingRef = useRef(false);
   const lastMoveTsRef = useRef(0);
 
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioGainRef = useRef<GainNode | null>(null);
+  const audioDecoderRef = useRef<AudioDecoder | null>(null);
+  const audioDecoderKeyRef = useRef<string>("");
+  const nextPlayTimeRef = useRef(0);
+  const lastAudioPtsRef = useRef(0);
+  const audioMutedRef = useRef(false);
+  const audioVolumeRef = useRef(0.85);
+  const audioUnsupportedRef = useRef(false);
+
   const [streamStatus, setStreamStatus] = useState<string>("Initializing...");
+  const [audioStatus, setAudioStatus] = useState<string>("Audio: idle");
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [audioVolume, setAudioVolume] = useState(0.85);
   const [resolutionLabel, setResolutionLabel] = useState<string>("—");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [textInput, setTextInput] = useState("");
@@ -58,6 +79,17 @@ export function MirrorModal({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onClose]);
+
+  // Keep the WebAudio gain node in sync with mute/volume controls.
+  useEffect(() => {
+    audioMutedRef.current = audioMuted;
+    audioVolumeRef.current = audioVolume;
+    const ctx = audioContextRef.current;
+    const gain = audioGainRef.current;
+    if (ctx && gain) {
+      gain.gain.setTargetAtTime(audioMuted ? 0 : audioVolume, ctx.currentTime, 0.01);
+    }
+  }, [audioMuted, audioVolume]);
 
   const sendInput = useCallback(
     (
@@ -85,18 +117,218 @@ export function MirrorModal({
   useEffect(() => {
     if (!open || !connected) return;
 
-    if (typeof VideoDecoder === "undefined") {
-      setErrorMsg("WebCodecs VideoDecoder is not supported in this WebView.");
-      setStreamStatus("Unsupported");
-      return;
-    }
-
     let cancelled = false;
     cachedConfigRef.current = null;
     awaitingKeyframeRef.current = true;
+    audioUnsupportedRef.current = false;
     setErrorMsg(null);
     setStreamStatus("Requesting stream...");
     setResolutionLabel("—");
+    setAudioStatus("Audio: waiting for frames...");
+
+    const ensureAudioContext = (): AudioContext | null => {
+      if (audioContextRef.current) return audioContextRef.current;
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      try {
+        const ctx = new Ctor();
+        const gain = ctx.createGain();
+        gain.gain.value = audioMutedRef.current ? 0 : audioVolumeRef.current;
+        gain.connect(ctx.destination);
+        audioContextRef.current = ctx;
+        audioGainRef.current = gain;
+        return ctx;
+      } catch {
+        return null;
+      }
+    };
+
+    const scheduleAudioBuffer = (
+      channels: Float32Array[],
+      sampleRate: number,
+      ptsUs: number
+    ) => {
+      if (cancelled || channels.length === 0) return;
+      const frames = channels[0]?.length ?? 0;
+      if (frames === 0 || sampleRate < 8000 || sampleRate > 192000) return;
+      const ctx = ensureAudioContext();
+      if (!ctx) {
+        setAudioStatus("Audio: WebAudio unavailable");
+        return;
+      }
+      // Drop stale/out-of-order frames when PTS goes backwards.
+      if (ptsUs > 0 && lastAudioPtsRef.current > 0 && ptsUs + 20_000 < lastAudioPtsRef.current) {
+        return;
+      }
+      if (ptsUs > lastAudioPtsRef.current) {
+        lastAudioPtsRef.current = ptsUs;
+      }
+      const now = ctx.currentTime;
+      let startAt = nextPlayTimeRef.current;
+      if (startAt < now + 0.01) startAt = now + 0.02;
+      // Jitter clamp: never schedule more than 120 ms ahead; reset schedule on drift.
+      if (startAt > now + AUDIO_JITTER_CLAMP_SEC) {
+        startAt = now + 0.02;
+      }
+      try {
+        const buffer = ctx.createBuffer(channels.length, frames, sampleRate);
+        channels.forEach((channel, idx) => {
+          buffer.getChannelData(idx).set(channel);
+        });
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.connect(audioGainRef.current ?? ctx.destination);
+        source.start(startAt);
+        nextPlayTimeRef.current = startAt + buffer.duration;
+      } catch {
+        // Ignore scheduling failures (closed context, etc.)
+      }
+    };
+
+    const decodePcmFrame = (
+      payload: Uint8Array,
+      channels: number,
+      sampleRate: number,
+      ptsUs: number
+    ) => {
+      const ch = Math.max(1, Math.min(channels, 2));
+      const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+      const frames = Math.floor(payload.byteLength / 2 / ch);
+      if (frames <= 0) return;
+      const planes: Float32Array[] = Array.from({ length: ch }, () => new Float32Array(frames));
+      for (let i = 0; i < frames; i++) {
+        for (let c = 0; c < ch; c++) {
+          const sample = view.getInt16((i * ch + c) * 2, true);
+          planes[c][i] = sample / 32768;
+        }
+      }
+      scheduleAudioBuffer(planes, sampleRate, ptsUs);
+    };
+
+    const handleAudioPacket = (packet: Uint8Array) => {
+      if (cancelled) return;
+      const header = parseAudioPacketHeader(packet);
+      if (!header) return;
+      const { codec, channels, sampleRate, ptsUs, payload } = header;
+
+      if (codec === AUDIO_CODEC_PCM_I16_LE) {
+        decodePcmFrame(payload, channels, sampleRate, ptsUs);
+        setAudioStatus("Audio: live (PCM)");
+        return;
+      }
+
+      if (codec === AUDIO_CODEC_OPUS) {
+        if (typeof AudioDecoder === "undefined") {
+          if (!audioUnsupportedRef.current) {
+            audioUnsupportedRef.current = true;
+            setAudioStatus("Audio: Opus decode unsupported in this WebView");
+          }
+          return;
+        }
+        const outChannels = Math.max(1, Math.min(channels, 2));
+        const key = `${outChannels}:${sampleRate}`;
+        if (audioDecoderRef.current && audioDecoderKeyRef.current !== key) {
+          try {
+            audioDecoderRef.current.close();
+          } catch {
+            // Ignore close errors
+          }
+          audioDecoderRef.current = null;
+        }
+        if (!audioDecoderRef.current) {
+          try {
+            const decoder = new AudioDecoder({
+              output: (audioData) => {
+                try {
+                  const planes: Float32Array[] = [];
+                  const count = Math.min(audioData.numberOfChannels, 2);
+                  for (let c = 0; c < count; c++) {
+                    const plane = new Float32Array(audioData.numberOfFrames);
+                    audioData.copyTo(plane, { planeIndex: c, format: "f32-planar" });
+                    planes.push(plane);
+                  }
+                  scheduleAudioBuffer(planes, audioData.sampleRate, lastAudioPtsRef.current);
+                } catch {
+                  // Ignore malformed decoded audio
+                } finally {
+                  audioData.close();
+                }
+              },
+              error: () => {
+                if (!cancelled) setAudioStatus("Audio: decode error");
+              },
+            });
+            decoder.configure({
+              codec: "opus",
+              sampleRate,
+              numberOfChannels: outChannels,
+            });
+            audioDecoderRef.current = decoder;
+            audioDecoderKeyRef.current = key;
+          } catch {
+            audioUnsupportedRef.current = true;
+            setAudioStatus("Audio: Opus decoder unavailable");
+            return;
+          }
+        }
+        if (ptsUs > lastAudioPtsRef.current) lastAudioPtsRef.current = ptsUs;
+        try {
+          audioDecoderRef.current.decode(
+            new EncodedAudioChunk({
+              type: "key",
+              timestamp: ptsUs,
+              data: payload,
+            })
+          );
+          setAudioStatus("Audio: live (Opus)");
+        } catch {
+          setAudioStatus("Audio: decode failed");
+        }
+      }
+    };
+
+    void ensureAudioContext();
+    void startMirrorAudioIpc(handleAudioPacket).catch((err) => {
+      if (!cancelled) {
+        setAudioStatus("Audio: channel error");
+        console.warn("Unable to start mirror audio:", err);
+      }
+    });
+
+    const cleanupAudio = () => {
+      void stopMirrorAudioIpc();
+      if (audioDecoderRef.current) {
+        try {
+          if (audioDecoderRef.current.state !== "closed") audioDecoderRef.current.close();
+        } catch {
+          // Ignore
+        }
+        audioDecoderRef.current = null;
+      }
+      audioDecoderKeyRef.current = "";
+      if (audioContextRef.current) {
+        try {
+          void audioContextRef.current.close();
+        } catch {
+          // Ignore
+        }
+        audioContextRef.current = null;
+      }
+      audioGainRef.current = null;
+      nextPlayTimeRef.current = 0;
+      lastAudioPtsRef.current = 0;
+    };
+
+    if (typeof VideoDecoder === "undefined") {
+      setErrorMsg("WebCodecs VideoDecoder is not supported in this WebView.");
+      setStreamStatus("Unsupported");
+      return () => {
+        cancelled = true;
+        cleanupAudio();
+      };
+    }
 
     const decoder = new VideoDecoder({
       output: (frame) => {
@@ -138,7 +370,10 @@ export function MirrorModal({
     } catch (err) {
       setErrorMsg(`Failed to configure VideoDecoder: ${String(err)}`);
       decoder.close();
-      return;
+      return () => {
+        cancelled = true;
+        cleanupAudio();
+      };
     }
 
     decoderRef.current = decoder;
@@ -217,6 +452,7 @@ export function MirrorModal({
       maxWidth: 1080,
       targetFps: 30,
       bitrateBps: 4_000_000,
+      includeAudio: true,
     }).catch((err) => {
       if (!cancelled) {
         setErrorMsg(String(err));
@@ -233,6 +469,7 @@ export function MirrorModal({
         decoderRef.current.close();
       }
       decoderRef.current = null;
+      cleanupAudio();
     };
   }, [open, connected, peerId]);
 
@@ -246,6 +483,14 @@ export function MirrorModal({
     const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
     return { x, y };
+  };
+
+  const handleToggleMute = () => {
+    const ctx = audioContextRef.current;
+    if (ctx && ctx.state === "suspended") {
+      void ctx.resume();
+    }
+    setAudioMuted((v) => !v);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -307,7 +552,7 @@ export function MirrorModal({
                 Screen Mirror — {peerName}
               </h2>
               <p className="text-[11px] text-ink-muted">
-                {streamStatus} · {resolutionLabel} · H.264 Hardware WebCodecs
+                {streamStatus} · {resolutionLabel} · H.264 Hardware WebCodecs · {audioStatus}
               </p>
             </div>
           </div>
@@ -377,6 +622,37 @@ export function MirrorModal({
               <Square className="h-3 w-3" />
               <span>Recents</span>
             </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleMute}
+              aria-label={audioMuted ? "Unmute audio" : "Mute audio"}
+              title={audioMuted ? "Unmute audio" : "Mute audio"}
+              className="glass-pill flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs text-ink-secondary hover:text-ink-primary"
+            >
+              {audioMuted ? (
+                <VolumeX className="h-3.5 w-3.5 text-accent-rose" />
+              ) : (
+                <Volume2 className="h-3.5 w-3.5 text-accent-emerald" />
+              )}
+              <span>{audioMuted ? "Muted" : "Audio"}</span>
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={audioVolume}
+              onChange={(e) => {
+                const value = Number(e.target.value);
+                setAudioVolume(value);
+                if (audioMuted && value > 0) setAudioMuted(false);
+              }}
+              aria-label="Audio volume"
+              className="h-1 w-20 cursor-pointer accent-sky-400"
+            />
           </div>
 
           <form onSubmit={handleSendText} className="flex min-w-[220px] flex-1 items-center gap-1.5">

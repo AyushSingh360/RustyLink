@@ -18,15 +18,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sync_core::transfer::TransferLimits;
 use sync_core::{
-    sha256_hex, CompletedFileTransfer, DeviceIdentity, MdnsDiscovery, PeerSession, PluginRegistry,
-    SyncError, SyncNode, SyncPlugin, TofuQrPayload, VideoFrame, DEFAULT_CLIPBOARD_DEBOUNCE,
-    FILE_CHUNK_SIZE, MDNS_SERVICE_TYPE,
+    sha256_hex, validate_open_url, AudioFrame, CompletedFileTransfer, DeviceIdentity,
+    MdnsDiscovery, PeerSession, PluginRegistry, SyncError, SyncNode, SyncPlugin, TofuQrPayload,
+    VideoFrame, DEFAULT_CLIPBOARD_DEBOUNCE, FILE_CHUNK_SIZE, MDNS_SERVICE_TYPE,
 };
 use sync_proto::v1::{
-    ClipboardPayload, DeviceStatus, MediaControl, MediaState, MirrorAction, MirrorControl,
-    Notification, NotificationReply, QuickActionRequest, RemoteInputEvent,
+    ClipboardPayload, DeviceStatus, FindMyPhone, MediaControl, MediaState, MirrorAction,
+    MirrorControl, Notification, NotificationReply, OpenUrl, QuickActionRequest, RemoteInputEvent,
 };
-use tauri::ipc::Channel;
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::RwLock;
 use tokio::task::AbortHandle;
@@ -166,6 +166,7 @@ struct DesktopSyncPlugin {
     sessions: Arc<RwLock<HashMap<String, PeerSession>>>,
     media_service: Arc<MediaService>,
     mirror_channel: Arc<RwLock<Option<Channel<Vec<u8>>>>>,
+    mirror_audio_channel: Arc<RwLock<Option<Channel<InvokeResponseBody>>>>,
 }
 
 #[async_trait]
@@ -351,6 +352,58 @@ impl SyncPlugin for DesktopSyncPlugin {
         }
         Ok(())
     }
+
+    async fn on_audio_frame(&self, _peer_id: &str, frame: AudioFrame) -> Result<(), SyncError> {
+        let guard = self.mirror_audio_channel.read().await;
+        if let Some(channel) = guard.as_ref() {
+            let packet = frame.encode_packet()?;
+            if let Err(err) = channel.send(InvokeResponseBody::Raw(packet)) {
+                warn!("failed to forward audio frame over mirror channel: {err}");
+            }
+        }
+        Ok(())
+    }
+
+    async fn on_open_url(&self, _peer_id: &str, request: OpenUrl) -> Result<(), SyncError> {
+        let url = validate_open_url(&request.url)?.to_string();
+        tokio::task::spawn_blocking(move || open_url_with_os_handler(&url))
+            .await
+            .map_err(|err| SyncError::Io(std::io::Error::other(err.to_string())))??;
+        Ok(())
+    }
+}
+
+fn open_url_with_os_handler(url: &str) -> Result<(), SyncError> {
+    use std::process::Command;
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new("rundll32.exe");
+        cmd.args(["url.dll,FileProtocolHandler", url]);
+        // CREATE_NO_WINDOW: never flash a console window for the OS URL handler.
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut cmd = Command::new("open");
+        cmd.arg(url);
+        cmd
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(url);
+        cmd
+    };
+
+    command.spawn().map(|_| ()).map_err(|err| {
+        SyncError::Io(std::io::Error::new(
+            err.kind(),
+            format!("open_url failed: {err}"),
+        ))
+    })
 }
 
 fn media_state_to_payload(state: &MediaState, paused_by_call: bool) -> MediaStatePayload {
@@ -394,6 +447,7 @@ pub struct DaemonState {
     clipboard_watcher: Mutex<Option<ClipboardWatcher>>,
     media_service: Arc<MediaService>,
     mirror_channel: Arc<RwLock<Option<Channel<Vec<u8>>>>>,
+    mirror_audio_channel: Arc<RwLock<Option<Channel<InvokeResponseBody>>>>,
     transfer_seq: AtomicU64,
 }
 
@@ -414,6 +468,7 @@ impl DaemonState {
         let active_peer_id = Arc::new(RwLock::new(None));
         let active_transfers = Arc::new(RwLock::new(HashMap::new()));
         let mirror_channel = Arc::new(RwLock::new(None));
+        let mirror_audio_channel = Arc::new(RwLock::new(None));
 
         let media_sessions = Arc::clone(&sessions);
         let media_active = Arc::clone(&active_peer_id);
@@ -443,6 +498,7 @@ impl DaemonState {
             sessions: Arc::clone(&sessions),
             media_service: Arc::clone(&media_service),
             mirror_channel: Arc::clone(&mirror_channel),
+            mirror_audio_channel: Arc::clone(&mirror_audio_channel),
         });
 
         let node = tauri::async_runtime::block_on(async {
@@ -623,6 +679,7 @@ impl DaemonState {
             clipboard_watcher: Mutex::new(Some(watcher)),
             media_service,
             mirror_channel,
+            mirror_audio_channel,
             transfer_seq: AtomicU64::new(1),
         })
     }
@@ -657,6 +714,7 @@ impl DaemonState {
         }
         tauri::async_runtime::block_on(async {
             *self.mirror_channel.write().await = None;
+            *self.mirror_audio_channel.write().await = None;
             let mut map = self.sessions.write().await;
             for (_, session) in map.drain() {
                 session.close();
@@ -1000,6 +1058,8 @@ pub async fn disconnect_peer(
             *active = None;
         }
     }
+    *state.mirror_channel.write().await = None;
+    *state.mirror_audio_channel.write().await = None;
     let _ = app.emit(
         EVT_PEER_CONNECTION,
         PeerConnectionEvent {
@@ -1119,6 +1179,7 @@ pub async fn start_mirror_stream(
     max_width: Option<u32>,
     target_fps: Option<u32>,
     bitrate_bps: Option<u32>,
+    include_audio: Option<bool>,
 ) -> Result<(), String> {
     let session = state.resolve_session(peer_id).await?;
     *state.mirror_channel.write().await = Some(on_frame);
@@ -1129,6 +1190,7 @@ pub async fn start_mirror_stream(
             max_width: max_width.unwrap_or(1080),
             target_fps: target_fps.unwrap_or(30),
             bitrate_bps: bitrate_bps.unwrap_or(4_000_000),
+            include_audio: Some(include_audio.unwrap_or(true)),
         })
         .await
     {
@@ -1139,11 +1201,27 @@ pub async fn start_mirror_stream(
 }
 
 #[tauri::command]
+pub async fn start_mirror_audio(
+    state: State<'_, DaemonState>,
+    on_audio: Channel<InvokeResponseBody>,
+) -> Result<(), String> {
+    *state.mirror_audio_channel.write().await = Some(on_audio);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn stop_mirror_audio(state: State<'_, DaemonState>) -> Result<(), String> {
+    *state.mirror_audio_channel.write().await = None;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn stop_mirror_stream(
     state: State<'_, DaemonState>,
     peer_id: Option<String>,
 ) -> Result<(), String> {
     *state.mirror_channel.write().await = None;
+    *state.mirror_audio_channel.write().await = None;
     if let Ok(session) = state.resolve_session(peer_id).await {
         session
             .send_mirror_control(MirrorControl {
@@ -1151,6 +1229,7 @@ pub async fn stop_mirror_stream(
                 max_width: 0,
                 target_fps: 0,
                 bitrate_bps: 0,
+                include_audio: None,
             })
             .await
             .map_err(|e| e.to_string())?;
@@ -1170,6 +1249,46 @@ pub async fn request_mirror_keyframe(
             max_width: 0,
             target_fps: 0,
             bitrate_bps: 0,
+            include_audio: None,
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_find_my_phone(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+    action: String,
+) -> Result<(), String> {
+    let normalized = action.trim().to_ascii_uppercase();
+    let stop = match normalized.as_str() {
+        "START_RING" | "RING" | "START" => false,
+        "STOP_RING" | "STOP" => true,
+        other => return Err(format!("unsupported find_my_phone action '{other}'")),
+    };
+    let session = state.resolve_session(peer_id).await?;
+    session
+        .send_find_my_phone(FindMyPhone {
+            request_id: format!("ring-{}", now_millis()),
+            stop,
+        })
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn send_open_url(
+    state: State<'_, DaemonState>,
+    peer_id: Option<String>,
+    url: String,
+) -> Result<(), String> {
+    validate_open_url(&url).map_err(|e| e.to_string())?;
+    let session = state.resolve_session(peer_id).await?;
+    session
+        .send_open_url(OpenUrl {
+            request_id: format!("open-{}", now_millis()),
+            url,
         })
         .await
         .map_err(|e| e.to_string())

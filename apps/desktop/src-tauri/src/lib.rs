@@ -131,9 +131,13 @@ pub fn run() {
             daemon::save_custom_actions,
             daemon::run_quick_action_local,
             daemon::start_mirror_stream,
+            daemon::start_mirror_audio,
+            daemon::stop_mirror_audio,
             daemon::stop_mirror_stream,
             daemon::request_mirror_keyframe,
             daemon::send_remote_input,
+            daemon::send_find_my_phone,
+            daemon::send_open_url,
         ])
         .run(tauri::generate_context!())
     {

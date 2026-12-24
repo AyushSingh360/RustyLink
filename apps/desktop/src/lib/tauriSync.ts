@@ -206,6 +206,7 @@ export async function startMirrorStreamIpc(
     maxWidth?: number;
     targetFps?: number;
     bitrateBps?: number;
+    includeAudio?: boolean;
   }
 ): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -225,12 +226,78 @@ export async function startMirrorStreamIpc(
     maxWidth: opts?.maxWidth ?? null,
     targetFps: opts?.targetFps ?? null,
     bitrateBps: opts?.bitrateBps ?? null,
+    includeAudio: opts?.includeAudio ?? true,
   });
+}
+
+export function parseAudioPacketHeader(packet: Uint8Array): {
+  codec: number;
+  channels: number;
+  sampleRate: number;
+  ptsUs: number;
+  payloadLen: number;
+  payload: Uint8Array;
+} | null {
+  const HEADER_BYTES = 18;
+  if (packet.byteLength <= HEADER_BYTES) return null;
+  const view = new DataView(packet.buffer, packet.byteOffset, HEADER_BYTES);
+  const codec = view.getUint8(0);
+  const channels = view.getUint8(1);
+  const sampleRate = view.getUint32(2, false);
+  const ptsUs = Number(view.getBigUint64(6, false));
+  const payloadLen = view.getUint32(14, false);
+  if (payloadLen === 0 || HEADER_BYTES + payloadLen > packet.byteLength) return null;
+  return {
+    codec,
+    channels,
+    sampleRate,
+    ptsUs,
+    payloadLen,
+    payload: packet.subarray(HEADER_BYTES, HEADER_BYTES + payloadLen),
+  };
+}
+
+export async function startMirrorAudioIpc(
+  onPacket: (packet: Uint8Array) => void
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const channel = new Channel<ArrayBuffer | Uint8Array | number[]>();
+  channel.onmessage = (raw) => {
+    const bytes =
+      raw instanceof Uint8Array
+        ? raw
+        : raw instanceof ArrayBuffer
+          ? new Uint8Array(raw)
+          : new Uint8Array(raw);
+    onPacket(bytes);
+  };
+  await invoke("start_mirror_audio", { onAudio: channel });
+}
+
+export async function stopMirrorAudioIpc(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("stop_mirror_audio");
 }
 
 export async function stopMirrorStreamIpc(peerId?: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke("stop_mirror_stream", { peerId: peerId ?? null });
+}
+
+export async function sendFindMyPhoneIpc(
+  action: "START_RING" | "STOP_RING",
+  peerId?: string
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("send_find_my_phone", {
+    peerId: peerId ?? null,
+    action,
+  });
+}
+
+export async function sendOpenUrlIpc(url: string, peerId?: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("send_open_url", { peerId: peerId ?? null, url });
 }
 
 export async function requestMirrorKeyframeIpc(peerId?: string): Promise<void> {

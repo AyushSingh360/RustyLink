@@ -32,7 +32,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
+    "publisher": "RustyLink Contributors",
+    "category": "Utility",
+    "shortDescription": "Glassmorphic Phone-PC sync over a shared Rust QUIC core",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
