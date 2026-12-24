@@ -84,7 +84,7 @@ export function FileDropZone({
             <span>Browse Files</span>
           </button>
           <span className="text-[11px] text-ink-muted">
-            100 MB limit · SHA-256 verified
+            Disk-backed streaming · SHA-256 verified
           </span>
         </div>
       </div>
@@ -149,7 +149,7 @@ export function FileDropZone({
 
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-glass-subtle">
                   <div
-                    className={`h-full rounded-full transition-all duration-200 ${
+                    className={`h-full rounded-full transition-all duration-150 ${
                       tx.status === "completed"
                         ? "bg-accent-emerald"
                         : tx.status === "failed" || tx.status === "cancelled"

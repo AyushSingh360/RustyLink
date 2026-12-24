@@ -12,15 +12,15 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use sync_core::transfer::TransferLimits;
 use sync_core::{
     sha256_hex, validate_open_url, AudioFrame, CompletedFileTransfer, DeviceIdentity,
-    MdnsDiscovery, PeerSession, PluginRegistry, SyncError, SyncNode, SyncPlugin, TofuQrPayload,
-    VideoFrame, DEFAULT_CLIPBOARD_DEBOUNCE, FILE_CHUNK_SIZE, MDNS_SERVICE_TYPE,
+    FileTransferDirection, FileTransferProgress, FileTransferStatus, MdnsDiscovery, PeerSession,
+    PluginRegistry, SyncError, SyncNode, SyncPlugin, TofuQrPayload, VideoFrame,
+    DEFAULT_CLIPBOARD_DEBOUNCE, FILE_CHUNK_SIZE, MDNS_SERVICE_TYPE,
 };
 use sync_proto::v1::{
     ClipboardPayload, DeviceStatus, FindMyPhone, MediaControl, MediaState, MirrorAction,
@@ -249,8 +249,10 @@ impl SyncPlugin for DesktopSyncPlugin {
         _peer_id: &str,
         transfer: CompletedFileTransfer,
     ) -> Result<(), SyncError> {
-        let size = transfer.data.len() as u64;
-        match save_received_to_downloads(&self.app, &transfer.file_name, &transfer.data).await {
+        let size = transfer.total_size;
+        match finalize_received_to_downloads(&self.app, &transfer.file_name, &transfer.file_path)
+            .await
+        {
             Ok(saved_path) => {
                 let saved_str = saved_path.to_string_lossy().into_owned();
                 info!(
@@ -278,6 +280,7 @@ impl SyncPlugin for DesktopSyncPlugin {
                     "failed to save received file '{}': {err}",
                     transfer.file_name
                 );
+                let _ = tokio::fs::remove_file(&transfer.file_path).await;
                 let _ = self.app.emit(
                     EVT_TRANSFER_PROGRESS,
                     TransferProgressEvent {
@@ -295,6 +298,38 @@ impl SyncPlugin for DesktopSyncPlugin {
                 );
             }
         }
+        Ok(())
+    }
+
+    async fn on_transfer_progress(
+        &self,
+        _peer_id: &str,
+        progress: FileTransferProgress,
+    ) -> Result<(), SyncError> {
+        let _ = self.app.emit(
+            EVT_TRANSFER_PROGRESS,
+            TransferProgressEvent {
+                transfer_id: progress.transfer_id,
+                file_name: progress.file_name,
+                total_size: progress.total_size,
+                bytes_transferred: progress.bytes_transferred,
+                chunk_size: FILE_CHUNK_SIZE,
+                sha256: progress.sha256,
+                status: match progress.status {
+                    FileTransferStatus::Transferring => "transferring",
+                    FileTransferStatus::Completed => "completed",
+                    FileTransferStatus::Failed => "failed",
+                }
+                .to_string(),
+                direction: match progress.direction {
+                    FileTransferDirection::Send => "send",
+                    FileTransferDirection::Receive => "receive",
+                }
+                .to_string(),
+                saved_path: None,
+                error_message: None,
+            },
+        );
         Ok(())
     }
 
@@ -448,6 +483,7 @@ pub struct DaemonState {
     media_service: Arc<MediaService>,
     mirror_channel: Arc<RwLock<Option<Channel<Vec<u8>>>>>,
     mirror_audio_channel: Arc<RwLock<Option<Channel<InvokeResponseBody>>>>,
+    incoming_staging_dir: PathBuf,
     transfer_seq: AtomicU64,
 }
 
@@ -501,16 +537,36 @@ impl DaemonState {
             mirror_audio_channel: Arc::clone(&mirror_audio_channel),
         });
 
+        let incoming_staging_dir = downloads_staging_dir(&app);
+        if let Err(err) = std::fs::create_dir_all(&incoming_staging_dir) {
+            warn!(
+                "failed to create incoming staging directory {}: {err}",
+                incoming_staging_dir.display()
+            );
+        }
+        let bind_staging_dir = incoming_staging_dir.clone();
         let node = tauri::async_runtime::block_on(async {
             plugins.register(plugin).await;
             let primary_addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 44330);
-            match SyncNode::bind(primary_addr, identity.clone(), plugins.clone()).await {
+            match SyncNode::bind_with_staging_dir(
+                primary_addr,
+                identity.clone(),
+                plugins.clone(),
+                &bind_staging_dir,
+            )
+            .await
+            {
                 Ok(n) => Ok(Arc::new(n)),
                 Err(_) => {
                     let fallback = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0);
-                    SyncNode::bind(fallback, identity.clone(), plugins)
-                        .await
-                        .map(Arc::new)
+                    SyncNode::bind_with_staging_dir(
+                        fallback,
+                        identity.clone(),
+                        plugins,
+                        &bind_staging_dir,
+                    )
+                    .await
+                    .map(Arc::new)
                 }
             }
         })
@@ -680,6 +736,7 @@ impl DaemonState {
             media_service,
             mirror_channel,
             mirror_audio_channel,
+            incoming_staging_dir,
             transfer_seq: AtomicU64::new(1),
         })
     }
@@ -899,13 +956,10 @@ pub async fn send_file(
     let meta = tokio::fs::metadata(path)
         .await
         .map_err(|e| format!("unable to read file metadata: {e}"))?;
-    let total_size = meta.len();
-    let max_size = TransferLimits::default().max_file_size;
-    if total_size > max_size {
-        return Err(format!(
-            "file size {total_size} bytes exceeds max_file_size {max_size} bytes"
-        ));
+    if !meta.is_file() {
+        return Err(format!("'{file_path}' is not a regular file"));
     }
+    let total_size = meta.len();
 
     let session = state.resolve_session(peer_id).await?;
     let seq = state.transfer_seq.fetch_add(1, Ordering::Relaxed);
@@ -932,15 +986,11 @@ pub async fn send_file(
     let path_owned = file_path;
     let join_handle = tauri::async_runtime::spawn(async move {
         let result: Result<(String, u64), String> = async {
-            let data = tokio::fs::read(&path_owned)
-                .await
-                .map_err(|e| format!("failed to read file: {e}"))?;
-            let digest = sha256_hex(&data);
-            let ack = session
-                .send_file_bytes(&transfer_id, &file_name, &data)
+            let sent = session
+                .send_file_from_path(&transfer_id, &file_name, &path_owned)
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok((digest, ack.next_offset))
+            Ok((sent.sha256, sent.ack.next_offset))
         }
         .await;
 
@@ -999,6 +1049,14 @@ pub async fn cancel_file_transfer(
     state: State<'_, DaemonState>,
     transfer_id: String,
 ) -> Result<bool, String> {
+    let safe_id = Path::new(&transfer_id)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty() && *name != "." && *name != "..");
+    if let Some(safe_id) = safe_id {
+        let staged = state.incoming_staging_dir.join(format!("{safe_id}.part"));
+        let _ = tokio::fs::remove_file(staged).await;
+    }
     let abort = state.active_transfers.write().await.remove(&transfer_id);
     if let Some(handle) = abort {
         handle.abort();
@@ -1370,22 +1428,30 @@ fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-async fn save_received_to_downloads(
-    app: &AppHandle,
-    raw_file_name: &str,
-    data: &[u8],
-) -> Result<std::path::PathBuf, String> {
-    let base_downloads = app
-        .path()
+fn downloads_base_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
         .download_dir()
         .ok()
         .or_else(|| {
             std::env::var_os("USERPROFILE")
                 .or_else(|| std::env::var_os("HOME"))
-                .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+                .map(|home| PathBuf::from(home).join("Downloads"))
         })
-        .ok_or_else(|| "unable to locate user Downloads folder".to_string())?;
+        .ok_or_else(|| "unable to locate user Downloads folder".to_string())
+}
 
+fn downloads_staging_dir(app: &AppHandle) -> PathBuf {
+    downloads_base_dir(app)
+        .map(|base| base.join("RustyLink").join(".part"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("RustyLink").join(".part"))
+}
+
+async fn finalize_received_to_downloads(
+    app: &AppHandle,
+    raw_file_name: &str,
+    staged_path: &Path,
+) -> Result<PathBuf, String> {
+    let base_downloads = downloads_base_dir(app)?;
     let target_dir = base_downloads.join("RustyLink");
     tokio::fs::create_dir_all(&target_dir)
         .await
@@ -1398,11 +1464,23 @@ async fn save_received_to_downloads(
         .unwrap_or("received_file.bin");
 
     let target_path = unique_target_path(&target_dir, safe_name);
-    tokio::fs::write(&target_path, data)
-        .await
-        .map_err(|e| format!("failed to write {}: {e}", target_path.display()))?;
-
-    Ok(target_path)
+    match tokio::fs::rename(staged_path, &target_path).await {
+        Ok(()) => Ok(target_path),
+        Err(rename_err) => {
+            // Fallback for staging/target on different volumes.
+            tokio::fs::copy(staged_path, &target_path)
+                .await
+                .map_err(|copy_err| {
+                    format!(
+                        "failed to finalize {} -> {}: rename failed ({rename_err}); copy failed ({copy_err})",
+                        staged_path.display(),
+                        target_path.display()
+                    )
+                })?;
+            let _ = tokio::fs::remove_file(staged_path).await;
+            Ok(target_path)
+        }
+    }
 }
 
 fn unique_target_path(dir: &Path, file_name: &str) -> std::path::PathBuf {
