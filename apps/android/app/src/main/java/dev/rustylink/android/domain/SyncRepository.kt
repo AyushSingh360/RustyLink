@@ -19,6 +19,9 @@ interface SyncRepository {
     val mirroringActive: StateFlow<Boolean>
     val incomingMirrorControls: SharedFlow<MirrorControlCommand>
     val incomingRemoteInputs: SharedFlow<RemoteInputCommand>
+    val incomingFindMyPhone: SharedFlow<FindMyPhoneEvent>
+    val localConnectionInfo: StateFlow<LocalConnectionInfo>
+    val lastPairingPin: StateFlow<String?>
     val errors: SharedFlow<String>
 
     suspend fun startDaemon(): Result<Unit>
@@ -43,6 +46,10 @@ interface SyncRepository {
         payload: ByteArray,
     ): Result<Unit>
     suspend fun stopVideoStream(): Result<Unit>
+    suspend fun startAudioStream(): Result<Unit>
+    fun pushAudioFrame(ptsUs: ULong, payload: ByteArray): Result<Unit>
+    suspend fun stopAudioStream(): Result<Unit>
+    suspend fun sendOpenUrl(url: String): Result<Unit>
     fun setMirroringActive(active: Boolean)
     fun setAutoPauseOnCallEnabled(enabled: Boolean)
     fun forgetTrustedPeer()

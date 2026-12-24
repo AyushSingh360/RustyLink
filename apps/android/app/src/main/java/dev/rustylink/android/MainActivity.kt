@@ -19,6 +19,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -59,6 +64,7 @@ import dev.rustylink.android.ui.theme.FloatingGlassNavBar
 import dev.rustylink.android.ui.theme.GlassBackdrop
 import dev.rustylink.android.ui.theme.GlassNavItem
 import dev.rustylink.android.ui.theme.RustyLinkTheme
+import dev.rustylink.android.ui.theme.sampleArtworkAccentTint
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -77,6 +83,16 @@ class MainActivity : ComponentActivity() {
             viewModel.onMirrorConsentGranted(result.resultCode, data, command)
         } else {
             viewModel.onMirrorConsentDenied()
+        }
+    }
+
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val command = pendingMirrorCommand
+        if (command != null) {
+            // If microphone permission is denied, continue cleanly with video-only capture.
+            launchMediaProjectionConsent(command.copy(includeAudio = command.includeAudio && granted))
         }
     }
 
@@ -135,13 +151,11 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 viewModel.mirrorConsentRequests.collect { command ->
                     if (pendingMirrorCommand == null) {
-                        pendingMirrorCommand = command
-                        val mpm = getSystemService(MediaProjectionManager::class.java)
-                        if (mpm != null) {
-                            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+                        if (command.includeAudio && !hasRecordAudioPermission()) {
+                            pendingMirrorCommand = command
+                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         } else {
-                            pendingMirrorCommand = null
-                            viewModel.onMirrorConsentDenied()
+                            launchMediaProjectionConsent(command)
                         }
                     }
                 }
@@ -165,8 +179,15 @@ class MainActivity : ComponentActivity() {
                 bottom = navBottom + 96.dp,
             )
 
+            val mediaArtworkTint = remember(state.pcMediaState?.title, state.pcMediaState?.artist) {
+                sampleArtworkAccentTint(state.pcMediaState?.artworkJpeg)
+            }
+
             RustyLinkTheme {
-                GlassBackdrop(reducedTransparency = state.reducedTransparency) {
+                GlassBackdrop(
+                    reducedTransparency = state.reducedTransparency,
+                    accentTint = mediaArtworkTint,
+                ) {
                     Scaffold(
                         containerColor = Color.Transparent,
                         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -195,7 +216,14 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             } else {
-                                when (state.selectedTab) {
+                                AnimatedContent(
+                                    targetState = state.selectedTab,
+                                    transitionSpec = {
+                                        fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                                    },
+                                    label = "tabTransition",
+                                ) { tab ->
+                                    when (tab) {
                                     RustyTab.HOME -> DashboardScreen(
                                         state = state,
                                         contentPadding = screenPadding,
@@ -247,6 +275,7 @@ class MainActivity : ComponentActivity() {
                                         onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                                         contentPadding = screenPadding,
                                     )
+                                    }
                                 }
 
                                 FloatingGlassNavBar(
@@ -271,7 +300,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleShareIntent(intent)
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun launchMediaProjectionConsent(command: MirrorControlCommand) {
+        pendingMirrorCommand = command
+        val mpm = getSystemService(MediaProjectionManager::class.java)
+        if (mpm != null) {
+            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
+        } else {
+            pendingMirrorCommand = null
+            viewModel.onMirrorConsentDenied()
+        }
     }
 
     private fun requestPostNotificationsAndStartService() {
@@ -317,14 +362,16 @@ class MainActivity : ComponentActivity() {
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
+                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+
                 if (uri != null) {
                     viewModel.sendFileUris(listOf(uri))
                     viewModel.selectTab(RustyTab.FILES)
                 } else {
-                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                     if (!sharedText.isNullOrBlank()) {
-                        viewModel.sendClipboardText(sharedText)
+                        viewModel.shareText(sharedText)
+                        viewModel.selectTab(RustyTab.HOME)
                     }
                 }
             }
@@ -335,10 +382,23 @@ class MainActivity : ComponentActivity() {
                 } else {
                     @Suppress("DEPRECATION")
                     intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                } ?: buildList {
+                    val clip = intent.clipData
+                    if (clip != null) {
+                        for (i in 0 until clip.itemCount) {
+                            clip.getItemAt(i).uri?.let { add(it) }
+                        }
+                    }
                 }
-                if (!uris.isNullOrEmpty()) {
+                if (uris.isNotEmpty()) {
                     viewModel.sendFileUris(uris)
                     viewModel.selectTab(RustyTab.FILES)
+                } else {
+                    val sharedText = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                    if (!sharedText.isNullOrBlank()) {
+                        viewModel.shareText(sharedText)
+                        viewModel.selectTab(RustyTab.HOME)
+                    }
                 }
             }
         }

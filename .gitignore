@@ -8,3 +8,6 @@ apps/android/.gradle/
 apps/android/local.properties
 apps/android/**/build/
 apps/android/app/src/main/jniLibs/**/*.so
+*.jks
+*.keystore
+apps/android/keystore.properties

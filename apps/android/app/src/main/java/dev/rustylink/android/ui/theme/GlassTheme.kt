@@ -1,7 +1,14 @@
 package dev.rustylink.android.ui.theme
 
+import android.graphics.BitmapFactory
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,6 +86,50 @@ object RustyGlassTokens {
 
 val LocalHazeState = compositionLocalOf<HazeState?> { null }
 
+/**
+ * Samples an average accent color from active media artwork JPEG bytes.
+ * Returns null when no artwork is available or decoding fails, so the
+ * backdrop falls back to the default dark aurora palette.
+ */
+fun sampleArtworkAccentTint(artworkJpeg: ByteArray?): Color? {
+    if (artworkJpeg == null || artworkJpeg.isEmpty()) return null
+    val bitmap = runCatching {
+        BitmapFactory.decodeByteArray(artworkJpeg, 0, artworkJpeg.size)
+    }.getOrNull() ?: return null
+    return try {
+        val width = bitmap.width.coerceAtLeast(1)
+        val height = bitmap.height.coerceAtLeast(1)
+        var r = 0.0
+        var g = 0.0
+        var b = 0.0
+        var samples = 0
+        val stepX = (width / 8).coerceAtLeast(1)
+        val stepY = (height / 8).coerceAtLeast(1)
+        var y = stepY / 2
+        while (y < height) {
+            var x = stepX / 2
+            while (x < width) {
+                val pixel = bitmap.getPixel(x, y)
+                r += ((pixel shr 16) and 0xFF) / 255.0
+                g += ((pixel shr 8) and 0xFF) / 255.0
+                b += (pixel and 0xFF) / 255.0
+                samples += 1
+                x += stepX
+            }
+            y += stepY
+        }
+        if (samples == 0) null else Color(
+            red = (r / samples).toFloat().coerceIn(0f, 1f),
+            green = (g / samples).toFloat().coerceIn(0f, 1f),
+            blue = (b / samples).toFloat().coerceIn(0f, 1f),
+        )
+    } catch (_: Throwable) {
+        null
+    } finally {
+        runCatching { bitmap.recycle() }
+    }
+}
+
 private val RustyColorScheme = darkColorScheme(
     primary = RustyGlassTokens.AccentPrimary,
     secondary = RustyGlassTokens.AccentEmerald,
@@ -106,10 +157,22 @@ fun RustyLinkTheme(content: @Composable () -> Unit) {
 fun GlassBackdrop(
     reducedTransparency: Boolean,
     modifier: Modifier = Modifier,
+    accentTint: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val hazeState = rememberHazeState()
     val alphaScale = if (reducedTransparency) 0.35f else 1f
+    val ambient = rememberInfiniteTransition(label = "auroraAmbient")
+    val drift by ambient.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "auroraDrift",
+    )
+    val driftShift = (drift - 0.5f) * 0.06f
 
     CompositionLocalProvider(LocalHazeState provides if (reducedTransparency) null else hazeState) {
         Box(
@@ -133,45 +196,122 @@ fun GlassBackdrop(
                     )
                     .drawWithContent {
                         drawContent()
-                        // Top-left cyan aurora bloom
+                        // Top-left cyan aurora bloom (slow ambient drift)
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    RustyGlassTokens.AccentPrimary.copy(alpha = 0.22f * alphaScale),
+                                    RustyGlassTokens.AccentPrimary.copy(alpha = 0.24f * alphaScale),
                                     Color.Transparent,
                                 ),
-                                center = Offset(size.width * 0.15f, size.height * 0.12f),
-                                radius = size.maxDimension * 0.55f,
+                                center = Offset(
+                                    size.width * (0.15f + driftShift),
+                                    size.height * (0.12f - driftShift * 0.5f),
+                                ),
+                                radius = size.maxDimension * 0.56f,
                             ),
-                            radius = size.maxDimension * 0.55f,
-                            center = Offset(size.width * 0.15f, size.height * 0.12f),
+                            radius = size.maxDimension * 0.56f,
+                            center = Offset(
+                                size.width * (0.15f + driftShift),
+                                size.height * (0.12f - driftShift * 0.5f),
+                            ),
+                        )
+                        // Top-right rose specular haze
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    RustyGlassTokens.AccentRose.copy(alpha = 0.10f * alphaScale),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(
+                                    size.width * (0.92f - driftShift),
+                                    size.height * 0.10f,
+                                ),
+                                radius = size.maxDimension * 0.42f,
+                            ),
+                            radius = size.maxDimension * 0.42f,
+                            center = Offset(
+                                size.width * (0.92f - driftShift),
+                                size.height * 0.10f,
+                            ),
                         )
                         // Mid-right emerald aurora bloom
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    RustyGlassTokens.AccentEmerald.copy(alpha = 0.14f * alphaScale),
+                                    RustyGlassTokens.AccentEmerald.copy(alpha = 0.15f * alphaScale),
                                     Color.Transparent,
                                 ),
-                                center = Offset(size.width * 0.88f, size.height * 0.42f),
+                                center = Offset(
+                                    size.width * 0.88f,
+                                    size.height * (0.42f + driftShift),
+                                ),
                                 radius = size.maxDimension * 0.48f,
                             ),
                             radius = size.maxDimension * 0.48f,
-                            center = Offset(size.width * 0.88f, size.height * 0.42f),
+                            center = Offset(
+                                size.width * 0.88f,
+                                size.height * (0.42f + driftShift),
+                            ),
                         )
                         // Bottom-left violet aurora bloom
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(
-                                    RustyGlassTokens.AccentViolet.copy(alpha = 0.16f * alphaScale),
+                                    RustyGlassTokens.AccentViolet.copy(alpha = 0.17f * alphaScale),
                                     Color.Transparent,
                                 ),
-                                center = Offset(size.width * 0.22f, size.height * 0.86f),
+                                center = Offset(
+                                    size.width * (0.22f - driftShift),
+                                    size.height * 0.86f,
+                                ),
                                 radius = size.maxDimension * 0.5f,
                             ),
                             radius = size.maxDimension * 0.5f,
-                            center = Offset(size.width * 0.22f, size.height * 0.86f),
+                            center = Offset(
+                                size.width * (0.22f - driftShift),
+                                size.height * 0.86f,
+                            ),
                         )
+                        // Bottom-right warm amber edge glow
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    RustyGlassTokens.AccentAmber.copy(alpha = 0.08f * alphaScale),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(
+                                    size.width * 0.86f,
+                                    size.height * (0.94f - driftShift),
+                                ),
+                                radius = size.maxDimension * 0.38f,
+                            ),
+                            radius = size.maxDimension * 0.38f,
+                            center = Offset(
+                                size.width * 0.86f,
+                                size.height * (0.94f - driftShift),
+                            ),
+                        )
+                        // Active media artwork ambient tint bloom (idle falls back to aurora)
+                        if (accentTint != null) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        accentTint.copy(alpha = 0.30f * alphaScale),
+                                        Color.Transparent,
+                                    ),
+                                    center = Offset(
+                                        size.width * (0.5f + driftShift * 0.5f),
+                                        size.height * (0.30f - driftShift * 0.5f),
+                                    ),
+                                    radius = size.maxDimension * 0.62f,
+                                ),
+                                radius = size.maxDimension * 0.62f,
+                                center = Offset(
+                                    size.width * (0.5f + driftShift * 0.5f),
+                                    size.height * (0.30f - driftShift * 0.5f),
+                                ),
+                            )
+                        }
                     },
             )
             content()

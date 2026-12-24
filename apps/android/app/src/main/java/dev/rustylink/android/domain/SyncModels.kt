@@ -19,6 +19,8 @@ data class PeerDevice(
     val deviceName: String,
     val fingerprint: String,
     val connected: Boolean = true,
+    val lanIp: String? = null,
+    val port: Int? = null,
 )
 
 data class DeviceTelemetry(
@@ -158,6 +160,20 @@ data class MirrorControlCommand(
     val maxWidth: Int = 1280,
     val targetFps: Int = 60,
     val bitrateBps: Int = 4_000_000,
+    val includeAudio: Boolean = true,
+)
+
+data class FindMyPhoneEvent(
+    val requestId: String,
+    val stop: Boolean,
+)
+
+data class LocalConnectionInfo(
+    val deviceId: String = "",
+    val deviceName: String = "",
+    val localAddress: String = "",
+    val fingerprint: String = "",
+    val discoveryId: String = "_rustylink._udp.local",
 )
 
 enum class RemoteInputType {

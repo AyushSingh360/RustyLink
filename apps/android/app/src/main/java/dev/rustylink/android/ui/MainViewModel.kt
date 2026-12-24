@@ -16,6 +16,7 @@ import dev.rustylink.android.RustyLinkApp
 import dev.rustylink.android.domain.ClipboardEntry
 import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
+import dev.rustylink.android.domain.LocalConnectionInfo
 import dev.rustylink.android.domain.MediaControlCommand
 import dev.rustylink.android.domain.MediaPlaybackState
 import dev.rustylink.android.domain.MirrorActionType
@@ -23,6 +24,7 @@ import dev.rustylink.android.domain.MirrorControlCommand
 import dev.rustylink.android.domain.PeerDevice
 import dev.rustylink.android.domain.QuickActionItemModel
 import dev.rustylink.android.domain.QuickActionResultEvent
+import dev.rustylink.android.service.FindMyPhoneRinger
 import dev.rustylink.android.service.RustyLinkAccessibilityService
 import dev.rustylink.android.service.RustyLinkForegroundService
 import dev.rustylink.android.service.RustyLinkNotificationListener
@@ -64,6 +66,8 @@ data class MainUiState(
     val reducedTransparency: Boolean = false,
     val scannerOpen: Boolean = false,
     val selectedTab: RustyTab = RustyTab.HOME,
+    val localConnection: LocalConnectionInfo = LocalConnectionInfo(),
+    val lastPairingPin: String? = null,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -117,6 +121,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repo.quickActions,
         repo.autoPauseOnCallEnabled,
         repo.mirroringActive,
+        repo.localConnectionInfo,
+        repo.lastPairingPin,
         systemStateFlow,
     ) { values ->
         val daemonRunning = values[0] as Boolean
@@ -130,7 +136,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val quickActions = values[6] as List<QuickActionItemModel>
         val autoPauseOnCall = values[7] as Boolean
         val mirroringActive = values[8] as Boolean
-        val sys = values[9] as SystemUiFlags
+        val localConnection = values[9] as LocalConnectionInfo
+        val lastPairingPin = values[10] as String?
+        val sys = values[11] as SystemUiFlags
 
         val bm = app.getSystemService(BatteryManager::class.java)
         val batteryPct = bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.coerceIn(0, 100) ?: 0
@@ -156,6 +164,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             reducedTransparency = sys.reducedTransparency,
             scannerOpen = sys.scannerOpen,
             selectedTab = sys.selectedTab,
+            localConnection = localConnection,
+            lastPairingPin = lastPairingPin,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -183,6 +193,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (control.action == MirrorActionType.START_MIRROR && !repo.mirroringActive.value) {
                     _mirrorConsentRequests.emit(control)
                 }
+            }
+        }
+        viewModelScope.launch {
+            repo.incomingFindMyPhone.collect { event ->
+                _effects.emit(if (event.stop) "Ringer stopped" else "Phone is ringing from desktop")
             }
         }
     }
@@ -245,7 +260,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun disconnectPeer() {
         viewModelScope.launch {
+            FindMyPhoneRinger.stop(app)
             repo.disconnectPeer().onFailure { _effects.emit(it.message ?: "Disconnect failed") }
+        }
+    }
+
+    /**
+     * Share Sheet routing: http(s) URLs open in the desktop browser via OpenUrl,
+     * while ordinary text uses the SHA-256 guarded clipboard path.
+     */
+    fun shareText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        val isUrl = trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("http://", ignoreCase = true)
+        if (isUrl) {
+            viewModelScope.launch {
+                repo.sendOpenUrl(trimmed).fold(
+                    onSuccess = { _effects.emit("Opening link on desktop") },
+                    onFailure = { err ->
+                        _effects.emit(err.message ?: "Could not send link to desktop")
+                    },
+                )
+            }
+        } else {
+            sendClipboardText(trimmed)
         }
     }
 
@@ -323,6 +362,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             maxWidth = command.maxWidth.takeIf { it > 0 } ?: 1280,
             targetFps = command.targetFps.takeIf { it > 0 } ?: 60,
             bitrateBps = command.bitrateBps.takeIf { it > 0 } ?: 4_000_000,
+            includeAudio = command.includeAudio,
         )
     }
 

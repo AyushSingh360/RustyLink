@@ -1,5 +1,6 @@
 package dev.rustylink.android.service
 
+import android.Manifest
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,9 +9,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -26,6 +32,7 @@ import android.view.Surface
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import dev.rustylink.android.domain.SyncRepository
 import dev.rustylink.android.MainActivity
 import dev.rustylink.android.RustyLinkApp
 import dev.rustylink.android.domain.MirrorActionType
@@ -57,8 +64,10 @@ class ScreenMirrorForegroundService : Service() {
     private var mediaCodec: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var drainJob: Job? = null
+    private var audioJob: Job? = null
     private var controlJob: Job? = null
     private var peerWatchJob: Job? = null
+    private var audioRecord: AudioRecord? = null
 
     private var streamWidth: Int = 1280
     private var streamHeight: Int = 720
@@ -80,8 +89,11 @@ class ScreenMirrorForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        // Must enter foreground with mediaProjection type before getMediaProjection().
-        startForegroundCompat()
+        val includeAudioRequested = intent?.getBooleanExtra(EXTRA_INCLUDE_AUDIO, false) ?: false
+        val includeAudio = includeAudioRequested && hasRecordAudioPermission()
+
+        // Must enter foreground with the requested types before getMediaProjection().
+        startForegroundCompat(includeAudio)
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
@@ -101,7 +113,7 @@ class ScreenMirrorForegroundService : Service() {
         val targetFps = intent?.getIntExtra(EXTRA_TARGET_FPS, DEFAULT_TARGET_FPS) ?: DEFAULT_TARGET_FPS
         val bitrateBps = intent?.getIntExtra(EXTRA_BITRATE_BPS, DEFAULT_BITRATE_BPS) ?: DEFAULT_BITRATE_BPS
 
-        startMirroring(resultCode, resultData, maxWidth, targetFps, bitrateBps)
+        startMirroring(resultCode, resultData, maxWidth, targetFps, bitrateBps, includeAudio)
         return START_NOT_STICKY
     }
 
@@ -119,6 +131,7 @@ class ScreenMirrorForegroundService : Service() {
         maxWidth: Int,
         targetFps: Int,
         bitrateBps: Int,
+        includeAudio: Boolean,
     ) {
         stopping.set(false)
         val repo = (application as RustyLinkApp).syncRepository
@@ -194,7 +207,90 @@ class ScreenMirrorForegroundService : Service() {
             }
             observeMirrorControls()
             observePeerConnection()
+            if (includeAudio) {
+                audioJob?.cancel()
+                audioJob = launch { captureAudio(repo) }
+            }
             drainEncoder(codec)
+        }
+    }
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * Captures internal playback as fixed 20 ms stereo PCM frames (960 frames at
+     * 48 kHz = 3,840 bytes) and queues them on stream `0x04`.
+     *
+     * PCM is emitted directly for reliable Realme/Android and WebView2 playback;
+     * the core/FFI still supports Opus frames for future MediaCodec negotiation.
+     */
+    private suspend fun captureAudio(repo: SyncRepository) {
+        val projection = mediaProjection ?: return
+        val minBuffer = AudioRecord.getMinBufferSize(
+            AUDIO_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBuffer <= 0) return
+
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .build()
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(AUDIO_SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+
+        val record = runCatching {
+            AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minBuffer, AUDIO_FRAME_BYTES * 4))
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+        }.getOrNull() ?: return
+
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { record.release() }
+            return
+        }
+
+        audioRecord = record
+        try {
+            repo.startAudioStream().onFailure { return }
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
+
+            val frame = ByteArray(AUDIO_FRAME_BYTES)
+            var filled = 0
+            var ptsUs = 0uL
+            while (scope.isActive && !stopping.get()) {
+                val read = record.read(
+                    frame,
+                    filled,
+                    AUDIO_FRAME_BYTES - filled,
+                    AudioRecord.READ_BLOCKING,
+                )
+                if (read < 0) break
+                if (read == 0) continue
+                filled += read
+                if (filled == AUDIO_FRAME_BYTES) {
+                    repo.pushAudioFrame(ptsUs, frame.copyOf())
+                    ptsUs += AUDIO_FRAME_INTERVAL_US
+                    filled = 0
+                }
+            }
+        } finally {
+            if (audioRecord === record) {
+                audioRecord = null
+            }
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            repo.stopAudioStream()
         }
     }
 
@@ -289,8 +385,10 @@ class ScreenMirrorForegroundService : Service() {
         if (!stopping.compareAndSet(false, true)) return
 
         drainJob?.cancel()
+        audioJob?.cancel()
         controlJob?.cancel()
         peerWatchJob?.cancel()
+        runCatching { audioRecord?.stop() }
 
         runCatching { virtualDisplay?.release() }
         virtualDisplay = null
@@ -309,6 +407,7 @@ class ScreenMirrorForegroundService : Service() {
         val repo = (application as RustyLinkApp).syncRepository
         scope.launch {
             repo.stopVideoStream()
+            repo.stopAudioStream()
             if (notifyPeer && repo.connectedPeer.value != null) {
                 repo.sendMirrorControl(MirrorControlCommand(action = MirrorActionType.STOP_MIRROR))
             }
@@ -346,14 +445,18 @@ class ScreenMirrorForegroundService : Service() {
         return scaledW to scaledH
     }
 
-    private fun startForegroundCompat() {
-        val notification = buildNotification()
+    private fun startForegroundCompat(includeAudio: Boolean) {
+        val notification = buildNotification(includeAudio)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-            )
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            if (
+                includeAudio &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                hasRecordAudioPermission()
+            ) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            }
+            startForeground(NOTIFICATION_ID, notification, types)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -372,7 +475,7 @@ class ScreenMirrorForegroundService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(includeAudio: Boolean): Notification {
         val openPending = PendingIntent.getActivity(
             this,
             0,
@@ -388,7 +491,10 @@ class ScreenMirrorForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("Screen Mirroring Active")
-            .setContentText("Streaming screen to paired PC over QUIC")
+            .setContentText(
+                if (includeAudio) "Streaming screen + audio to paired PC over QUIC"
+                else "Streaming screen to paired PC over QUIC",
+            )
             .setContentIntent(openPending)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -406,6 +512,11 @@ class ScreenMirrorForegroundService : Service() {
         private const val EXTRA_MAX_WIDTH = "extra_max_width"
         private const val EXTRA_TARGET_FPS = "extra_target_fps"
         private const val EXTRA_BITRATE_BPS = "extra_bitrate_bps"
+        private const val EXTRA_INCLUDE_AUDIO = "extra_include_audio"
+
+        private const val AUDIO_SAMPLE_RATE = 48_000
+        private const val AUDIO_FRAME_BYTES = 3_840
+        private const val AUDIO_FRAME_INTERVAL_US = 20_000uL
 
         private const val DEFAULT_MAX_WIDTH = 1280
         private const val DEFAULT_TARGET_FPS = 60
@@ -421,6 +532,7 @@ class ScreenMirrorForegroundService : Service() {
             maxWidth: Int = DEFAULT_MAX_WIDTH,
             targetFps: Int = DEFAULT_TARGET_FPS,
             bitrateBps: Int = DEFAULT_BITRATE_BPS,
+            includeAudio: Boolean = true,
         ) {
             val intent = Intent(context, ScreenMirrorForegroundService::class.java).apply {
                 putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -428,6 +540,7 @@ class ScreenMirrorForegroundService : Service() {
                 putExtra(EXTRA_MAX_WIDTH, maxWidth)
                 putExtra(EXTRA_TARGET_FPS, targetFps)
                 putExtra(EXTRA_BITRATE_BPS, bitrateBps)
+                putExtra(EXTRA_INCLUDE_AUDIO, includeAudio)
             }
             ContextCompat.startForegroundService(context, intent)
         }

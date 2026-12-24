@@ -1,2 +1,9 @@
--keep class uniffi.** { *; }
+-keepattributes *Annotation*, InnerClasses, Signature
+-dontwarn java.awt.*
+-dontwarn com.sun.jna.**
+-dontwarn uniffi.**
 -keep class com.sun.jna.** { *; }
+-keep class * extends com.sun.jna.** { *; }
+-keep class * implements com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keep class uniffi.** { *; }

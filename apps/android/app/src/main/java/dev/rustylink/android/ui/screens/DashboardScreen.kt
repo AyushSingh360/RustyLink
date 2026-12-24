@@ -2,6 +2,7 @@ package dev.rustylink.android.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +28,11 @@ import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -75,7 +79,19 @@ fun DashboardScreen(
     onApplyRemoteClipboard: (String) -> Unit,
 ) {
     var clipboardDraft by remember { mutableStateOf("") }
+    var detailsExpanded by remember { mutableStateOf(false) }
+    var revealDetails by remember { mutableStateOf(false) }
+    val activePeer = state.connectedPeer ?: state.trustedPeer
     val haptic = LocalHapticFeedback.current
+    val discoveryId = activePeer?.deviceId?.takeIf { it.isNotBlank() }
+        ?: state.localConnection.deviceId
+    val mdnsEndpoint = activePeer?.let { peer ->
+        peer.lanIp?.let { ip ->
+            if (peer.port != null) "$ip:${peer.port}" else ip
+        }
+    } ?: state.localConnection.localAddress
+    val tofuFingerprint = activePeer?.fingerprint?.takeIf { it.isNotBlank() }
+        ?: state.localConnection.fingerprint
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -168,9 +184,9 @@ fun DashboardScreen(
                             )
                             Text(
                                 text = if (state.connectedPeer != null) {
-                                    "QUIC mTLS Connected · ${state.connectedPeer.fingerprint.take(20)}..."
+                                    "QUIC mTLS connected - identifiers hidden"
                                 } else if (state.trustedPeer != null) {
-                                    "Pinned · Ready to reconnect"
+                                    "Pinned desktop ready to reconnect"
                                 } else {
                                     "Scan desktop TOFU QR to pair"
                                 },
@@ -239,6 +255,226 @@ fun DashboardScreen(
             }
         }
 
+        // Bento quick-status tiles
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 22.dp,
+                    tintColor = if (state.connectedPeer != null) {
+                        RustyGlassTokens.AccentEmerald
+                    } else {
+                        RustyGlassTokens.AccentPrimary
+                    },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "LINK",
+                            color = RustyGlassTokens.InkMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        )
+                        Text(
+                            text = when {
+                                state.connectedPeer != null -> "Connected"
+                                state.daemonRunning -> "Listening"
+                                else -> "Stopped"
+                            },
+                            color = RustyGlassTokens.InkPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = state.connectedPeer?.deviceName
+                                ?: state.trustedPeer?.deviceName
+                                ?: "No desktop paired",
+                            color = RustyGlassTokens.InkSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                GlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.weight(1f),
+                    cornerRadius = 22.dp,
+                    tintColor = RustyGlassTokens.AccentAmber,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "BATTERY",
+                            color = RustyGlassTokens.InkMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        )
+                        Text(
+                            text = "${state.batteryPercent}%",
+                            color = RustyGlassTokens.InkPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (state.isCharging) "Charging - ${state.transfers.size} files"
+                            else "On battery - ${state.transfers.size} files",
+                            color = RustyGlassTokens.InkSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick-toggle pills (scan, mirror, auto-pause, clipboard)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onOpenScanner()
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text("Scan", fontSize = 11.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (state.mirroringActive) onStopMirror() else onStartMirror()
+                    },
+                    enabled = state.connectedPeer != null,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text(if (state.mirroringActive) "Stop" else "Mirror", fontSize = 11.sp, maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onToggleAutoPauseOnCall(!state.autoPauseOnCallEnabled)
+                    },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        if (state.autoPauseOnCallEnabled) "Auto-Pause ON" else "Auto-Pause",
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onCopyCurrentSystemClipboard()
+                    },
+                    enabled = state.connectedPeer != null,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Text("Clipboard", fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+
+        // Collapsible, masked connection details (Discovery ID, mDNS/IP:port, TOFU fingerprint, PIN)
+        item {
+            GlassCard(
+                reducedTransparency = state.reducedTransparency,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    detailsExpanded = !detailsExpanded
+                                    if (!detailsExpanded) revealDetails = false
+                                },
+                        ) {
+                            Text(
+                                text = "Connection Details",
+                                color = RustyGlassTokens.InkPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = when {
+                                    !detailsExpanded -> "Collapsed - tap to expand"
+                                    revealDetails -> "Visible - tap eye to hide identifiers"
+                                    else -> "Masked - tap eye to reveal"
+                                },
+                                color = RustyGlassTokens.InkMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        IconButton(onClick = {
+                            detailsExpanded = !detailsExpanded
+                            if (!detailsExpanded) revealDetails = false
+                        }) {
+                            Icon(
+                                imageVector = if (detailsExpanded) {
+                                    Icons.Default.VisibilityOff
+                                } else {
+                                    Icons.Default.Visibility
+                                },
+                                contentDescription = if (detailsExpanded) "Collapse details" else "Expand details",
+                                tint = RustyGlassTokens.AccentPrimary,
+                            )
+                        }
+                    }
+                    if (detailsExpanded) {
+                        val label = if (revealDetails) "Hide details" else "Reveal details"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { revealDetails = !revealDetails }) {
+                                Icon(
+                                    imageVector = if (revealDetails) {
+                                        Icons.Default.VisibilityOff
+                                    } else {
+                                        Icons.Default.Visibility
+                                    },
+                                    contentDescription = label,
+                                    tint = RustyGlassTokens.AccentPrimary,
+                                )
+                            }
+                        }
+                        DetailRow("Discovery ID", discoveryId, revealDetails)
+                        DetailRow("mDNS / IP:port", mdnsEndpoint, revealDetails)
+                        DetailRow("Ed25519 TOFU Fingerprint", tofuFingerprint, revealDetails)
+                        DetailRow("Pairing PIN", state.lastPairingPin, revealDetails)
+                    }
+                }
+            }
+        }
+
         // Screen Mirroring Control
         item {
             GlassCard(
@@ -270,8 +506,8 @@ fun DashboardScreen(
                         )
                         Text(
                             text = when {
-                                state.mirroringActive -> "Active · Streaming H.264 to PC"
-                                state.connectedPeer != null -> "Ready · Cast screen to ${state.connectedPeer.deviceName}"
+                                state.mirroringActive -> "Active - Streaming H.264 + PCM audio to PC"
+                                state.connectedPeer != null -> "Ready - Cast screen + audio to ${state.connectedPeer.deviceName}"
                                 else -> "Connect to a desktop peer to mirror"
                             },
                             color = RustyGlassTokens.InkSecondary,
@@ -564,5 +800,27 @@ fun DashboardScreen(
         }
 
         item { Spacer(Modifier.height(4.dp)) }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String?, revealed: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Text(
+            text = label,
+            color = RustyGlassTokens.InkMuted,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+        )
+        Text(
+            text = when {
+                value.isNullOrBlank() -> "Not available"
+                revealed -> value
+                else -> "\u2022".repeat(8)
+            },
+            color = RustyGlassTokens.InkSecondary,
+            fontFamily = if (revealed) FontFamily.Monospace else FontFamily.Default,
+            fontSize = 12.sp,
+        )
     }
 }

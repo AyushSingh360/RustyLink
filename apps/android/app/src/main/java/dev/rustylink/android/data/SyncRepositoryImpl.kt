@@ -10,6 +10,8 @@ import dev.rustylink.android.domain.AppVolumeInfo
 import dev.rustylink.android.domain.ClipboardEntry
 import dev.rustylink.android.domain.DeviceTelemetry
 import dev.rustylink.android.domain.FileTransferRecord
+import dev.rustylink.android.domain.FindMyPhoneEvent
+import dev.rustylink.android.domain.LocalConnectionInfo
 import dev.rustylink.android.domain.MediaActionType
 import dev.rustylink.android.domain.MediaControlCommand
 import dev.rustylink.android.domain.MediaPlaybackState
@@ -24,6 +26,7 @@ import dev.rustylink.android.domain.QuickActionResultEvent
 import dev.rustylink.android.domain.RemoteInputCommand
 import dev.rustylink.android.domain.RemoteInputType
 import dev.rustylink.android.domain.SyncRepository
+import dev.rustylink.android.service.FindMyPhoneRinger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,8 +41,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import uniffi.sync_ffi.FfiAppVolume
+import uniffi.sync_ffi.FfiAudioCodec
 import uniffi.sync_ffi.FfiClipboardPayload
 import uniffi.sync_ffi.FfiDeviceStatus
+import uniffi.sync_ffi.FfiFindMyPhone
 import uniffi.sync_ffi.FfiMediaAction
 import uniffi.sync_ffi.FfiMediaControl
 import uniffi.sync_ffi.FfiMediaState
@@ -47,6 +52,7 @@ import uniffi.sync_ffi.FfiMirrorAction
 import uniffi.sync_ffi.FfiMirrorControl
 import uniffi.sync_ffi.FfiNotification
 import uniffi.sync_ffi.FfiNotificationReply
+import uniffi.sync_ffi.FfiOpenUrl
 import uniffi.sync_ffi.FfiPeerInfo
 import uniffi.sync_ffi.FfiQuickActionItem
 import uniffi.sync_ffi.FfiQuickActionRequest
@@ -117,16 +123,32 @@ class SyncRepositoryImpl(
     private val _incomingRemoteInputs = MutableSharedFlow<RemoteInputCommand>(extraBufferCapacity = 128)
     override val incomingRemoteInputs: SharedFlow<RemoteInputCommand> = _incomingRemoteInputs.asSharedFlow()
 
+    private val _incomingFindMyPhone = MutableSharedFlow<FindMyPhoneEvent>(extraBufferCapacity = 8)
+    override val incomingFindMyPhone: SharedFlow<FindMyPhoneEvent> = _incomingFindMyPhone.asSharedFlow()
+
+    private val _localConnectionInfo = MutableStateFlow(
+        LocalConnectionInfo(deviceId = localDeviceId, deviceName = localDeviceName),
+    )
+    override val localConnectionInfo: StateFlow<LocalConnectionInfo> = _localConnectionInfo.asStateFlow()
+
+    private val _lastPairingPin = MutableStateFlow<String?>(null)
+    override val lastPairingPin: StateFlow<String?> = _lastPairingPin.asStateFlow()
+
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 32)
     override val errors: SharedFlow<String> = _errors.asSharedFlow()
 
     private val callback = object : SyncEventCallback {
         override fun onPeerConnected(peer: FfiPeerInfo) {
+            // Pairing is complete: clear the one-time pairing PIN immediately.
+            _lastPairingPin.value = null
+            val preserved = trustedPeerStore.load()?.takeIf { it.deviceId == peer.deviceId }
             val device = PeerDevice(
                 deviceId = peer.deviceId,
                 deviceName = peer.deviceName,
                 fingerprint = peer.fingerprint,
                 connected = true,
+                lanIp = preserved?.lanIp,
+                port = preserved?.port,
             )
             trustedPeerStore.save(device)
             _trustedPeer.value = device
@@ -224,6 +246,23 @@ class SyncRepositoryImpl(
             }
         }
 
+        override fun onAudioFrame(peerId: String, frame: uniffi.sync_ffi.FfiAudioFrame) {
+            // Android is the audio sender during mirroring; no local playback hook is required.
+        }
+
+        override fun onOpenUrl(peerId: String, request: FfiOpenUrl) {
+            // OpenUrl is phone-to-desktop; ignore inbound requests on Android.
+        }
+
+        override fun onFindMyPhone(peerId: String, request: FfiFindMyPhone) {
+            FindMyPhoneRinger.setRinging(context, !request.stop)
+            scope.launch {
+                _incomingFindMyPhone.emit(
+                    FindMyPhoneEvent(requestId = request.requestId, stop = request.stop),
+                )
+            }
+        }
+
         override fun onError(reason: String) {
             scope.launch { _errors.emit(reason) }
         }
@@ -235,7 +274,20 @@ class SyncRepositoryImpl(
                 daemon.startDaemon(localDeviceId, localDeviceName, "0.0.0.0:0", callback)
             }
             _daemonRunning.value = daemon.isRunning()
+            refreshLocalConnectionInfo()
         }
+    }
+
+    private fun refreshLocalConnectionInfo() {
+        val address = runCatching { daemon.localAddr() }.getOrDefault("")
+        val fingerprint = runCatching { daemon.localFingerprint() }.getOrDefault("")
+        _localConnectionInfo.value = LocalConnectionInfo(
+            deviceId = localDeviceId,
+            deviceName = localDeviceName,
+            localAddress = address,
+            fingerprint = fingerprint,
+            discoveryId = "_rustylink._udp.local",
+        )
     }
 
     override suspend fun stopDaemon(): Result<Unit> = withContext(Dispatchers.IO) {
@@ -251,21 +303,26 @@ class SyncRepositoryImpl(
 
     override suspend fun pairWithQr(qrJson: String): Result<PeerDevice> = withContext(Dispatchers.IO) {
         runCatching {
-            json.decodeFromString(PairingQrPayload.serializer(), qrJson)
+            val payload = json.decodeFromString(PairingQrPayload.serializer(), qrJson)
             if (!daemon.isRunning()) {
                 daemon.startDaemon(localDeviceId, localDeviceName, "0.0.0.0:0", callback)
                 _daemonRunning.value = true
+                refreshLocalConnectionInfo()
             }
+            _lastPairingPin.value = payload.oneTimePin
             val info = daemon.pairWithQr(qrJson)
             val peer = PeerDevice(
                 deviceId = info.deviceId,
                 deviceName = info.deviceName,
                 fingerprint = info.fingerprint,
                 connected = true,
+                lanIp = payload.lanIp,
+                port = payload.port,
             )
             trustedPeerStore.save(peer)
             _trustedPeer.value = peer
             _connectedPeer.value = peer
+            _lastPairingPin.value = null
             peer
         }
     }
@@ -458,6 +515,51 @@ class SyncRepositoryImpl(
             }
         }
 
+    override suspend fun startAudioStream(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                daemon.startAudioStream(peerId)
+            }
+        }
+
+    override fun pushAudioFrame(ptsUs: ULong, payload: ByteArray): Result<Unit> = runCatching {
+        val peerId = _connectedPeer.value?.deviceId
+            ?: error("No desktop peer connected")
+        daemon.pushAudioFrame(
+            peerDeviceId = peerId,
+            codec = FfiAudioCodec.PCM_I16_LE,
+            channels = 2u,
+            sampleRate = 48_000u,
+            ptsUs = ptsUs,
+            payload = payload,
+        )
+    }
+
+    override suspend fun stopAudioStream(): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId ?: return@runCatching
+                daemon.stopAudioStream(peerId)
+            }
+        }
+
+    override suspend fun sendOpenUrl(url: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val peerId = _connectedPeer.value?.deviceId
+                    ?: error("No desktop peer connected")
+                daemon.sendOpenUrl(
+                    peerDeviceId = peerId,
+                    request = FfiOpenUrl(
+                        requestId = "open-${UUID.randomUUID()}",
+                        url = url,
+                    ),
+                )
+            }
+        }
+
     override fun setMirroringActive(active: Boolean) {
         _mirroringActive.value = active
     }
@@ -599,6 +701,7 @@ class SyncRepositoryImpl(
         maxWidth = maxWidth.toInt().coerceAtLeast(0),
         targetFps = targetFps.toInt().coerceAtLeast(0),
         bitrateBps = bitrateBps.toInt().coerceAtLeast(0),
+        includeAudio = includeAudio,
     )
 
     private fun MirrorControlCommand.toFfi(): FfiMirrorControl = FfiMirrorControl(
@@ -611,6 +714,7 @@ class SyncRepositoryImpl(
         maxWidth = maxWidth.coerceAtLeast(0).toUInt(),
         targetFps = targetFps.coerceAtLeast(0).toUInt(),
         bitrateBps = bitrateBps.coerceAtLeast(0).toUInt(),
+        includeAudio = includeAudio,
     )
 
     private fun FfiRemoteInputEvent.toDomain(): RemoteInputCommand = RemoteInputCommand(
