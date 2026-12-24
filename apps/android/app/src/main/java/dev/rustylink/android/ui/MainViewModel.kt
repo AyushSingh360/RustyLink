@@ -29,6 +29,8 @@ import dev.rustylink.android.service.RustyLinkAccessibilityService
 import dev.rustylink.android.service.RustyLinkForegroundService
 import dev.rustylink.android.service.RustyLinkNotificationListener
 import dev.rustylink.android.service.ScreenMirrorForegroundService
+import dev.rustylink.android.ui.theme.AppThemeMode
+import dev.rustylink.android.ui.theme.ThemePreferences
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -68,13 +70,16 @@ data class MainUiState(
     val selectedTab: RustyTab = RustyTab.HOME,
     val localConnection: LocalConnectionInfo = LocalConnectionInfo(),
     val lastPairingPin: String? = null,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as RustyLinkApp
     private val repo = app.syncRepository
+    private val themePreferences = ThemePreferences(app)
 
-    private val _reducedTransparency = MutableStateFlow(false)
+    private val _reducedTransparency = MutableStateFlow(themePreferences.reducedTransparency)
+    private val _themeMode = MutableStateFlow(themePreferences.themeMode)
     private val _scannerOpen = MutableStateFlow(false)
     private val _selectedTab = MutableStateFlow(RustyTab.HOME)
     private val _batteryOptimizationIgnored = MutableStateFlow(checkBatteryOptimization())
@@ -98,6 +103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _phoneStatePermissionGranted,
         _accessibilityServiceEnabled,
         _lastQuickActionResult,
+        _themeMode,
     ) { values ->
         SystemUiFlags(
             reducedTransparency = values[0] as Boolean,
@@ -108,6 +114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             phoneStatePermissionGranted = values[5] as Boolean,
             accessibilityServiceEnabled = values[6] as Boolean,
             lastQuickActionResult = values[7] as QuickActionResultEvent?,
+            themeMode = values[8] as AppThemeMode,
         )
     }
 
@@ -166,6 +173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedTab = sys.selectedTab,
             localConnection = localConnection,
             lastPairingPin = lastPairingPin,
+            themeMode = sys.themeMode,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -230,7 +238,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleReducedTransparency() {
-        _reducedTransparency.value = !_reducedTransparency.value
+        val next = !_reducedTransparency.value
+        _reducedTransparency.value = next
+        themePreferences.reducedTransparency = next
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        _themeMode.value = mode
+        themePreferences.themeMode = mode
     }
 
     fun setAutoPauseOnCall(enabled: Boolean) {
@@ -415,5 +430,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val phoneStatePermissionGranted: Boolean,
         val accessibilityServiceEnabled: Boolean,
         val lastQuickActionResult: QuickActionResultEvent?,
+        val themeMode: AppThemeMode,
     )
 }

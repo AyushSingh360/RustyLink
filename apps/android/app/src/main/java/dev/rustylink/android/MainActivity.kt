@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -48,8 +49,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rustylink.android.domain.MirrorActionType
 import dev.rustylink.android.domain.MirrorControlCommand
@@ -59,10 +62,11 @@ import dev.rustylink.android.ui.screens.ActionsScreen
 import dev.rustylink.android.ui.screens.DashboardScreen
 import dev.rustylink.android.ui.screens.FilesScreen
 import dev.rustylink.android.ui.screens.MediaScreen
-import dev.rustylink.android.ui.screens.QrScannerScreen
+import dev.rustylink.android.ui.screens.QrScannerModal
+import dev.rustylink.android.ui.theme.AppThemeMode
 import dev.rustylink.android.ui.theme.FloatingGlassNavBar
-import dev.rustylink.android.ui.theme.GlassBackdrop
 import dev.rustylink.android.ui.theme.GlassNavItem
+import dev.rustylink.android.ui.theme.LiquidGlassBackdrop
 import dev.rustylink.android.ui.theme.RustyLinkTheme
 import dev.rustylink.android.ui.theme.sampleArtworkAccentTint
 
@@ -124,10 +128,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
-        )
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         hasCameraPermission = ContextCompat.checkSelfPermission(
@@ -175,16 +176,43 @@ class MainActivity : ComponentActivity() {
             val screenPadding = PaddingValues(
                 start = 16.dp,
                 end = 16.dp,
-                top = statusTop + 12.dp,
-                bottom = navBottom + 96.dp,
+                top = 12.dp,
+                bottom = 112.dp,
             )
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (state.themeMode) {
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+                AppThemeMode.SYSTEM -> systemDark
+            }
+            val view = LocalView.current
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                )
+                WindowInsetsControllerCompat(window, view).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
 
             val mediaArtworkTint = remember(state.pcMediaState?.title, state.pcMediaState?.artist) {
                 sampleArtworkAccentTint(state.pcMediaState?.artworkJpeg)
             }
 
-            RustyLinkTheme {
-                GlassBackdrop(
+            RustyLinkTheme(isDark = isDark) {
+                LiquidGlassBackdrop(
+                    isDark = isDark,
                     reducedTransparency = state.reducedTransparency,
                     accentTint = mediaArtworkTint,
                 ) {
@@ -205,7 +233,7 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxSize()
                                         .padding(top = statusTop, bottom = navBottom),
                                 ) {
-                                    QrScannerScreen(
+                                    QrScannerModal(
                                         hasCameraPermission = hasCameraPermission,
                                         reducedTransparency = state.reducedTransparency,
                                         onRequestCameraPermission = {
@@ -256,6 +284,12 @@ class MainActivity : ComponentActivity() {
                                         onSendClipboardText = viewModel::sendClipboardText,
                                         onCopyCurrentSystemClipboard = { sendCurrentSystemClipboard() },
                                         onApplyRemoteClipboard = { copyToSystemClipboard(it) },
+                                        onSetThemeMode = viewModel::setThemeMode,
+                                        onToggleTheme = {
+                                            viewModel.setThemeMode(
+                                                if (isDark) AppThemeMode.LIGHT else AppThemeMode.DARK,
+                                            )
+                                        },
                                     )
 
                                     RustyTab.MEDIA -> MediaScreen(

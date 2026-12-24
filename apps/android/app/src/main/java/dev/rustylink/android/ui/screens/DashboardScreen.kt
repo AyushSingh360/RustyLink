@@ -2,7 +2,6 @@ package dev.rustylink.android.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,27 +13,34 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,18 +52,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.rustylink.android.R
 import dev.rustylink.android.ui.MainUiState
-import dev.rustylink.android.ui.theme.GlassCard
-import dev.rustylink.android.ui.theme.RustyGlassTokens
+import dev.rustylink.android.ui.components.LiquidButton
+import dev.rustylink.android.ui.components.LiquidButtonStyle
+import dev.rustylink.android.ui.components.LiquidSectionHeader
+import dev.rustylink.android.ui.components.LiquidSegmentedControl
+import dev.rustylink.android.ui.components.LiquidSettingRow
+import dev.rustylink.android.ui.components.LiquidStatPill
+import dev.rustylink.android.ui.components.LiquidStatusChip
+import dev.rustylink.android.ui.components.LiquidTextField
+import dev.rustylink.android.ui.theme.AppThemeMode
+import dev.rustylink.android.ui.theme.LiquidGlassCard
+import dev.rustylink.android.ui.theme.liquidGlassTokens
 
 @Composable
 fun DashboardScreen(
@@ -77,12 +94,17 @@ fun DashboardScreen(
     onSendClipboardText: (String) -> Unit,
     onCopyCurrentSystemClipboard: () -> Unit,
     onApplyRemoteClipboard: (String) -> Unit,
+    onSetThemeMode: (AppThemeMode) -> Unit,
+    onToggleTheme: () -> Unit,
 ) {
+    val tokens = liquidGlassTokens()
+    val haptic = LocalHapticFeedback.current
     var clipboardDraft by remember { mutableStateOf("") }
     var detailsExpanded by remember { mutableStateOf(false) }
     var revealDetails by remember { mutableStateOf(false) }
+
     val activePeer = state.connectedPeer ?: state.trustedPeer
-    val haptic = LocalHapticFeedback.current
+    val connected = state.connectedPeer != null
     val discoveryId = activePeer?.deviceId?.takeIf { it.isNotBlank() }
         ?: state.localConnection.deviceId
     val mdnsEndpoint = activePeer?.let { peer ->
@@ -93,705 +115,587 @@ fun DashboardScreen(
     val tofuFingerprint = activePeer?.fingerprint?.takeIf { it.isNotBlank() }
         ?: state.localConnection.fingerprint
 
+    val activePerms = listOf(
+        state.accessibilityServiceEnabled,
+        state.notificationListenerEnabled,
+        state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted,
+        state.batteryOptimizationIgnored,
+    ).count { it }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // Header & Reduced Transparency Toggle
+        // 1. Top App Bar
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color.White.copy(alpha = 0.94f))
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.92f))
-                            .padding(4.dp),
-                        contentAlignment = Alignment.Center,
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_rustylink_logo),
+                        contentDescription = "RustyLink Logo",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.ic_rustylink_logo),
-                            contentDescription = "RustyLink Logo",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Fit,
-                        )
-                    }
-                    Column {
                         Text(
                             text = "RustyLink",
-                            color = RustyGlassTokens.InkPrimary,
+                            color = tokens.inkPrimary,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = if (state.daemonRunning) "ForegroundService Active" else "Daemon Stopped",
-                            color = if (state.daemonRunning) RustyGlassTokens.AccentEmerald else RustyGlassTokens.AccentAmber,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "Solid Glass",
-                        color = RustyGlassTokens.InkMuted,
-                        fontSize = 12.sp,
-                    )
-                    Switch(
-                        checked = state.reducedTransparency,
-                        onCheckedChange = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleReducedTransparency()
-                        },
-                    )
-                }
-            }
-        }
-
-        // Device & Connection HUD
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.connectedPeer?.deviceName
-                                    ?: state.trustedPeer?.deviceName
-                                    ?: "No Desktop Paired",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = if (state.connectedPeer != null) {
-                                    "QUIC mTLS connected - identifiers hidden"
-                                } else if (state.trustedPeer != null) {
-                                    "Pinned desktop ready to reconnect"
-                                } else {
-                                    "Scan desktop TOFU QR to pair"
-                                },
-                                color = RustyGlassTokens.InkSecondary,
-                                fontSize = 12.sp,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (state.isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
-                                contentDescription = null,
-                                tint = if (state.isCharging) RustyGlassTokens.AccentEmerald else RustyGlassTokens.AccentPrimary,
-                            )
-                            Text(
-                                text = "${state.batteryPercent}%",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenScanner()
-                            },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                            Spacer(Modifier.padding(start = 6.dp))
-                            Text("Scan QR")
-                        }
-
-                        if (state.connectedPeer != null) {
-                            OutlinedButton(
-                                onClick = onDisconnect,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Disconnect")
-                            }
-                        } else if (!state.daemonRunning) {
-                            OutlinedButton(
-                                onClick = onStartDaemon,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Start Service")
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = onStopDaemon,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Stop Service")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bento quick-status tiles
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                GlassCard(
-                    reducedTransparency = state.reducedTransparency,
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 22.dp,
-                    tintColor = if (state.connectedPeer != null) {
-                        RustyGlassTokens.AccentEmerald
-                    } else {
-                        RustyGlassTokens.AccentPrimary
-                    },
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = "LINK",
-                            color = RustyGlassTokens.InkMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                        )
-                        Text(
-                            text = when {
-                                state.connectedPeer != null -> "Connected"
-                                state.daemonRunning -> "Listening"
-                                else -> "Stopped"
-                            },
-                            color = RustyGlassTokens.InkPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = state.connectedPeer?.deviceName
-                                ?: state.trustedPeer?.deviceName
-                                ?: "No desktop paired",
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                GlassCard(
-                    reducedTransparency = state.reducedTransparency,
-                    modifier = Modifier.weight(1f),
-                    cornerRadius = 22.dp,
-                    tintColor = RustyGlassTokens.AccentAmber,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = "BATTERY",
-                            color = RustyGlassTokens.InkMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                        )
-                        Text(
-                            text = "${state.batteryPercent}%",
-                            color = RustyGlassTokens.InkPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = if (state.isCharging) "Charging - ${state.transfers.size} files"
-                            else "On battery - ${state.transfers.size} files",
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick-toggle pills (scan, mirror, auto-pause, clipboard)
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onOpenScanner()
-                    },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    Text("Scan", fontSize = 11.sp, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (state.mirroringActive) onStopMirror() else onStartMirror()
-                    },
-                    enabled = state.connectedPeer != null,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    Text(if (state.mirroringActive) "Stop" else "Mirror", fontSize = 11.sp, maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleAutoPauseOnCall(!state.autoPauseOnCallEnabled)
-                    },
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        if (state.autoPauseOnCallEnabled) "Auto-Pause ON" else "Auto-Pause",
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                    )
-                }
-                OutlinedButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onCopyCurrentSystemClipboard()
-                    },
-                    enabled = state.connectedPeer != null,
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                ) {
-                    Text("Clipboard", fontSize = 11.sp, maxLines = 1)
-                }
-            }
-        }
-
-        // Collapsible, masked connection details (Discovery ID, mDNS/IP:port, TOFU fingerprint, PIN)
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
+                        Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    detailsExpanded = !detailsExpanded
-                                    if (!detailsExpanded) revealDetails = false
-                                },
-                        ) {
-                            Text(
-                                text = "Connection Details",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Text(
-                                text = when {
-                                    !detailsExpanded -> "Collapsed - tap to expand"
-                                    revealDetails -> "Visible - tap eye to hide identifiers"
-                                    else -> "Masked - tap eye to reveal"
-                                },
-                                color = RustyGlassTokens.InkMuted,
-                                fontSize = 11.sp,
-                            )
-                        }
-                        IconButton(onClick = {
-                            detailsExpanded = !detailsExpanded
-                            if (!detailsExpanded) revealDetails = false
-                        }) {
-                            Icon(
-                                imageVector = if (detailsExpanded) {
-                                    Icons.Default.VisibilityOff
-                                } else {
-                                    Icons.Default.Visibility
-                                },
-                                contentDescription = if (detailsExpanded) "Collapse details" else "Expand details",
-                                tint = RustyGlassTokens.AccentPrimary,
-                            )
-                        }
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        connected -> tokens.accentSecondary
+                                        state.daemonRunning -> tokens.accent
+                                        else -> tokens.inkMuted
+                                    },
+                                ),
+                        )
                     }
-                    if (detailsExpanded) {
-                        val label = if (revealDetails) "Hide details" else "Reveal details"
+                    Text(
+                        text = if (state.daemonRunning) "ForegroundService Active" else "Daemon Stopped",
+                        color = if (state.daemonRunning) tokens.accentSecondary else tokens.accentAmber,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                LiquidGlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.size(44.dp),
+                    cornerRadius = 22.dp,
+                    onClick = onToggleTheme,
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (tokens.isDark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = if (tokens.isDark) "Switch to light mode" else "Switch to dark mode",
+                            tint = tokens.inkPrimary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Device & Connection (Hero Card)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidSectionHeader(
+                    title = "Device & Connection",
+                    badge = if (connected) "Online" else "Offline",
+                )
+                LiquidGlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { revealDetails = !revealDetails }) {
-                                Icon(
-                                    imageVector = if (revealDetails) {
-                                        Icons.Default.VisibilityOff
-                                    } else {
-                                        Icons.Default.Visibility
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = state.connectedPeer?.deviceName
+                                        ?: state.trustedPeer?.deviceName
+                                        ?: "No Desktop Paired",
+                                    color = tokens.inkPrimary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                LiquidStatusChip(
+                                    text = when {
+                                        connected -> "Encrypted · Connected"
+                                        state.trustedPeer != null -> "Paired · Reconnect"
+                                        else -> "Disconnected"
                                     },
-                                    contentDescription = label,
-                                    tint = RustyGlassTokens.AccentPrimary,
+                                    color = when {
+                                        connected -> tokens.accentSecondary
+                                        state.trustedPeer != null -> tokens.accent
+                                        else -> tokens.accentAmber
+                                    },
                                 )
                             }
                         }
-                        DetailRow("Discovery ID", discoveryId, revealDetails)
-                        DetailRow("mDNS / IP:port", mdnsEndpoint, revealDetails)
-                        DetailRow("Ed25519 TOFU Fingerprint", tofuFingerprint, revealDetails)
-                        DetailRow("Pairing PIN", state.lastPairingPin, revealDetails)
-                    }
-                }
-            }
-        }
 
-        // Screen Mirroring Control
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cast,
-                        contentDescription = null,
-                        tint = if (state.mirroringActive) {
-                            RustyGlassTokens.AccentEmerald
-                        } else {
-                            RustyGlassTokens.AccentPrimary
-                        },
-                    )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Screen Mirroring",
-                            color = RustyGlassTokens.InkPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
-                        Text(
-                            text = when {
-                                state.mirroringActive -> "Active - Streaming H.264 + PCM audio to PC"
-                                state.connectedPeer != null -> "Ready - Cast screen + audio to ${state.connectedPeer.deviceName}"
-                                else -> "Connect to a desktop peer to mirror"
-                            },
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    if (state.mirroringActive) {
-                        OutlinedButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onStopMirror()
-                            },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Stop Mirror")
+                            LiquidStatPill(
+                                icon = if (state.isCharging) Icons.Default.BatteryChargingFull else Icons.Default.BatteryStd,
+                                label = "${state.batteryPercent}%",
+                                tint = if (state.isCharging) tokens.accentSecondary else tokens.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiquidStatPill(
+                                icon = Icons.Default.Wifi,
+                                label = "Wi-Fi",
+                                tint = tokens.accent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiquidStatPill(
+                                icon = Icons.AutoMirrored.Filled.VolumeUp,
+                                label = if (state.mirroringActive) "Audio On" else "Audio Off",
+                                tint = if (state.mirroringActive) tokens.accentSecondary else tokens.inkMuted,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
-                    } else {
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onStartMirror()
-                            },
-                            enabled = state.connectedPeer != null,
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text("Start Mirror")
+                            if (connected) {
+                                LiquidButton(
+                                    text = "Disconnect",
+                                    icon = Icons.Default.Shield,
+                                    style = LiquidButtonStyle.Glass,
+                                    onClick = onDisconnect,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                LiquidButton(
+                                    text = "Pair QR",
+                                    icon = Icons.Default.QrCodeScanner,
+                                    style = LiquidButtonStyle.Primary,
+                                    onClick = onOpenScanner,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            LiquidButton(
+                                text = if (state.mirroringActive) "Stop Mirror" else "Mirror Screen",
+                                icon = Icons.Default.Cast,
+                                style = if (state.mirroringActive) LiquidButtonStyle.Tonal else LiquidButtonStyle.Primary,
+                                enabled = connected,
+                                onClick = {
+                                    if (state.mirroringActive) onStopMirror() else onStartMirror()
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Onboarding: Accessibility Remote Control (Opt-in)
+        // 3. Quick Controls
         item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.TouchApp,
-                            contentDescription = null,
-                            tint = if (state.accessibilityServiceEnabled) {
-                                RustyGlassTokens.AccentEmerald
-                            } else {
-                                RustyGlassTokens.AccentPrimary
-                            },
-                        )
-                        Text(
-                            text = "Remote Control (Accessibility)",
-                            color = RustyGlassTokens.InkPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
-                    }
-                    Text(
-                        text = if (state.accessibilityServiceEnabled) {
-                            "Enabled · Paired PC can send touch, scroll, navigation, and text input."
-                        } else {
-                            "Disabled by default · Enable RustyLink Remote Control in Accessibility Settings to allow PC touch & key input."
-                        },
-                        color = RustyGlassTokens.InkSecondary,
-                        fontSize = 12.sp,
-                    )
-                    OutlinedButton(onClick = onOpenAccessibilitySettings) {
-                        Text(if (state.accessibilityServiceEnabled) "Accessibility Settings" else "Enable Remote Control")
-                    }
-                }
-            }
-        }
-
-        // Onboarding: Auto-Pause PC Media on Call (Opt-in)
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidSectionHeader(title = "Quick Controls", badge = "4 tools")
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PhoneInTalk,
-                        contentDescription = null,
-                        tint = if (state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted) {
-                            RustyGlassTokens.AccentEmerald
-                        } else {
-                            RustyGlassTokens.AccentPrimary
+                    QuickControlTile(
+                        icon = Icons.Default.Cast,
+                        title = "Screen Mirror",
+                        subtitle = when {
+                            state.mirroringActive -> "Streaming"
+                            connected -> "Ready"
+                            else -> "Connect first"
+                        },
+                        accent = if (state.mirroringActive) tokens.accentSecondary else tokens.accent,
+                        enabled = connected,
+                        reducedTransparency = state.reducedTransparency,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (state.mirroringActive) onStopMirror() else onStartMirror()
                         },
                     )
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Auto-Pause PC Media on Call",
-                            color = RustyGlassTokens.InkPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
-                        Text(
-                            text = if (!state.phoneStatePermissionGranted) {
-                                "Opt-in: grants READ_PHONE_STATE to pause PC media when ringing."
-                            } else if (state.autoPauseOnCallEnabled) {
-                                "Active · Pauses PC playback during incoming or active calls."
-                            } else {
-                                "Disabled · Toggle on to pause PC media on phone calls."
-                            },
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Switch(
-                        checked = state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted,
-                        onCheckedChange = { checked ->
+                    QuickControlTile(
+                        icon = Icons.Default.Sync,
+                        title = "Sync Status",
+                        subtitle = when {
+                            connected -> "Linked"
+                            state.daemonRunning -> "Listening"
+                            else -> "Stopped"
+                        },
+                        accent = if (connected) tokens.accentSecondary else tokens.accentAmber,
+                        enabled = true,
+                        reducedTransparency = state.reducedTransparency,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (state.daemonRunning) onStopDaemon() else onStartDaemon()
+                        },
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    QuickControlTile(
+                        icon = Icons.Default.PhoneInTalk,
+                        title = "Auto-Pause",
+                        subtitle = if (state.autoPauseOnCallEnabled) "On" else "Off",
+                        accent = if (state.autoPauseOnCallEnabled) tokens.accentSecondary else tokens.accentViolet,
+                        enabled = true,
+                        reducedTransparency = state.reducedTransparency,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleAutoPauseOnCall(checked)
+                            onToggleAutoPauseOnCall(!state.autoPauseOnCallEnabled)
                         },
                     )
-                }
-            }
-        }
-
-        // Onboarding: Battery Optimization
-        if (!state.batteryOptimizationIgnored) {
-            item {
-                GlassCard(
-                    reducedTransparency = state.reducedTransparency,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Shield,
-                                contentDescription = null,
-                                tint = RustyGlassTokens.AccentAmber,
-                            )
-                            Text(
-                                text = "Keep Sync Alive in Background",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Text(
-                            text = "Disable battery optimization so Doze mode does not kill the QUIC socket.",
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 12.sp,
-                        )
-                        OutlinedButton(onClick = onRequestBatteryExemption) {
-                            Text("Disable Battery Optimization")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Onboarding: Notification Listener Access
-        if (!state.notificationListenerEnabled) {
-            item {
-                GlassCard(
-                    reducedTransparency = state.reducedTransparency,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = null,
-                                tint = RustyGlassTokens.AccentPrimary,
-                            )
-                            Text(
-                                text = "Enable Notification & Media Access",
-                                color = RustyGlassTokens.InkPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                        Text(
-                            text = "Grant Notification Access to mirror alerts, handle RemoteInput replies, and sync phone media sessions.",
-                            color = RustyGlassTokens.InkSecondary,
-                            fontSize = 12.sp,
-                        )
-                        OutlinedButton(onClick = onOpenNotificationSettings) {
-                            Text("Open Notification Access")
-                        }
-                    }
-                }
-            }
-        }
-
-        // Explicit Clipboard Sync
-        item {
-            GlassCard(
-                reducedTransparency = state.reducedTransparency,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "Clipboard (SHA-256 Loop Guard)",
-                        color = RustyGlassTokens.InkPrimary,
-                        fontWeight = FontWeight.SemiBold,
+                    QuickControlTile(
+                        icon = Icons.Default.QrCodeScanner,
+                        title = "Scan QR",
+                        subtitle = "Pair desktop",
+                        accent = tokens.accent,
+                        enabled = true,
+                        reducedTransparency = state.reducedTransparency,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOpenScanner,
                     )
-                    if (state.lastClipboard != null) {
-                        Text(
-                            text = state.lastClipboard.text,
-                            color = RustyGlassTokens.InkSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                        )
-                        Text(
-                            text = "sha256:${state.lastClipboard.sha256.take(16)}...",
-                            color = RustyGlassTokens.InkMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                        )
-                    } else {
-                        Text(
-                            text = "Android restricts background clipboard reads; use Send Clipboard while app is open.",
-                            color = RustyGlassTokens.InkMuted,
-                            fontSize = 12.sp,
-                        )
-                    }
+                }
+            }
+        }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+        // 4. Clipboard
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidSectionHeader(
+                    title = "Clipboard",
+                    badge = "SHA-256 loop guard",
+                )
+                LiquidGlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        OutlinedTextField(
-                            value = clipboardDraft,
-                            onValueChange = { clipboardDraft = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text("Text to send to desktop") },
-                        )
-                        Button(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSendClipboardText(clipboardDraft)
-                                clipboardDraft = ""
-                            },
-                            enabled = state.connectedPeer != null && clipboardDraft.isNotBlank(),
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                            LiquidTextField(
+                                value = clipboardDraft,
+                                onValueChange = { clipboardDraft = it },
+                                placeholder = "Text to send to desktop",
+                                leadingIcon = Icons.Default.ContentPaste,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiquidButton(
+                                text = "Send",
+                                icon = Icons.AutoMirrored.Filled.Send,
+                                style = LiquidButtonStyle.Primary,
+                                enabled = connected && clipboardDraft.isNotBlank(),
+                                modifier = Modifier.height(52.dp),
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSendClipboardText(clipboardDraft)
+                                    clipboardDraft = ""
+                                },
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LiquidButton(
+                                text = "System Clipboard",
+                                icon = Icons.Default.ContentPaste,
+                                style = LiquidButtonStyle.Glass,
+                                enabled = connected,
+                                modifier = Modifier.weight(1f),
+                                onClick = onCopyCurrentSystemClipboard,
+                            )
+                        }
+
+                        if (state.lastClipboard != null) {
+                            val preview = state.lastClipboard
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(tokens.inputFill)
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = preview.text,
+                                        color = tokens.inkSecondary,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 12.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "sha256:${preview.sha256.take(16)}...",
+                                        color = tokens.inkMuted,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                LiquidButton(
+                                    text = "Copy",
+                                    icon = Icons.Default.ContentCopy,
+                                    style = LiquidButtonStyle.Tonal,
+                                    onClick = { onApplyRemoteClipboard(preview.text) },
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Android restricts background clipboard reads; use Send Clipboard while app is open.",
+                                color = tokens.inkMuted,
+                                fontSize = 12.sp,
+                            )
                         }
                     }
+                }
+            }
+        }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onCopyCurrentSystemClipboard,
-                            enabled = state.connectedPeer != null,
+        // 5. Permissions & Setup
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidSectionHeader(
+                    title = "Permissions & Setup",
+                    badge = "$activePerms/4 ready",
+                )
+                LiquidGlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        LiquidSettingRow(
+                            icon = Icons.Default.TouchApp,
+                            title = "Accessibility Remote Control",
+                            subtitle = if (state.accessibilityServiceEnabled) {
+                                "Enabled · Paired PC can send touch and text input"
+                            } else {
+                                "Disabled · Enable in Accessibility Settings for PC input"
+                            },
+                            iconTint = if (state.accessibilityServiceEnabled) tokens.accentSecondary else tokens.accent,
+                            onClick = onOpenAccessibilitySettings,
+                            trailing = {
+                                LiquidStatusChip(
+                                    text = if (state.accessibilityServiceEnabled) "On" else "Setup",
+                                    color = if (state.accessibilityServiceEnabled) tokens.accentSecondary else tokens.accentAmber,
+                                )
+                            },
+                        )
+                        HorizontalDivider(color = tokens.hairline)
+                        LiquidSettingRow(
+                            icon = Icons.Default.Notifications,
+                            title = "Notification Access",
+                            subtitle = if (state.notificationListenerEnabled) {
+                                "Enabled · Alerts and media sessions mirrored"
+                            } else {
+                                "Disabled · Grant to mirror alerts and media"
+                            },
+                            iconTint = if (state.notificationListenerEnabled) tokens.accentSecondary else tokens.accent,
+                            onClick = onOpenNotificationSettings,
+                            trailing = {
+                                LiquidStatusChip(
+                                    text = if (state.notificationListenerEnabled) "On" else "Setup",
+                                    color = if (state.notificationListenerEnabled) tokens.accentSecondary else tokens.accentAmber,
+                                )
+                            },
+                        )
+                        HorizontalDivider(color = tokens.hairline)
+                        LiquidSettingRow(
+                            icon = Icons.Default.PhoneInTalk,
+                            title = "Call Auto-Pause",
+                            subtitle = if (!state.phoneStatePermissionGranted) {
+                                "Opt-in · Grants READ_PHONE_STATE to pause PC media"
+                            } else if (state.autoPauseOnCallEnabled) {
+                                "Active · Pauses PC playback during calls"
+                            } else {
+                                "Disabled · Toggle on to pause PC media on calls"
+                            },
+                            iconTint = if (state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted) {
+                                tokens.accentSecondary
+                            } else {
+                                tokens.accentViolet
+                            },
+                            trailing = {
+                                Switch(
+                                    checked = state.autoPauseOnCallEnabled && state.phoneStatePermissionGranted,
+                                    onCheckedChange = { checked ->
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleAutoPauseOnCall(checked)
+                                    },
+                                )
+                            },
+                        )
+                        HorizontalDivider(color = tokens.hairline)
+                        LiquidSettingRow(
+                            icon = Icons.Default.Shield,
+                            title = "Battery Optimization",
+                            subtitle = if (state.batteryOptimizationIgnored) {
+                                "Unrestricted · Sync stays alive in background"
+                            } else {
+                                "Optimized · Doze mode may pause the QUIC socket"
+                            },
+                            iconTint = if (state.batteryOptimizationIgnored) tokens.accentSecondary else tokens.accentAmber,
+                            onClick = onRequestBatteryExemption,
+                            trailing = {
+                                LiquidStatusChip(
+                                    text = if (state.batteryOptimizationIgnored) "OK" else "Fix",
+                                    color = if (state.batteryOptimizationIgnored) tokens.accentSecondary else tokens.accentAmber,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. Appearance & Privacy
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LiquidSectionHeader(
+                    title = "Appearance & Privacy",
+                    badge = when (state.themeMode) {
+                        AppThemeMode.SYSTEM -> "Auto"
+                        AppThemeMode.LIGHT -> "Light"
+                        AppThemeMode.DARK -> "Dark"
+                    },
+                )
+                LiquidGlassCard(
+                    reducedTransparency = state.reducedTransparency,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(Icons.Default.ContentPaste, contentDescription = null)
-                            Spacer(Modifier.padding(start = 4.dp))
-                            Text("Send System Clipboard")
+                            Text(
+                                text = "Theme",
+                                color = tokens.inkPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            LiquidSegmentedControl(
+                                options = listOf(
+                                    AppThemeMode.LIGHT to "Light",
+                                    AppThemeMode.DARK to "Dark",
+                                    AppThemeMode.SYSTEM to "Auto",
+                                ),
+                                selected = state.themeMode,
+                                onSelect = onSetThemeMode,
+                            )
                         }
-                        if (state.lastClipboard != null) {
-                            OutlinedButton(
-                                onClick = { onApplyRemoteClipboard(state.lastClipboard.text) },
+                        HorizontalDivider(color = tokens.hairline)
+                        LiquidSettingRow(
+                            icon = Icons.Default.Shield,
+                            title = "Reduced Transparency",
+                            subtitle = "Replace live blur with solid high-contrast glass",
+                            iconTint = tokens.accentViolet,
+                            trailing = {
+                                Switch(
+                                    checked = state.reducedTransparency,
+                                    onCheckedChange = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleReducedTransparency()
+                                    },
+                                )
+                            },
+                        )
+                        HorizontalDivider(color = tokens.hairline)
+                        LiquidSettingRow(
+                            icon = if (detailsExpanded) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            title = "Connection Details",
+                            subtitle = when {
+                                !detailsExpanded -> "Collapsed · Tap to expand"
+                                revealDetails -> "Visible · Tap eye to hide identifiers"
+                                else -> "Masked · Tap eye to reveal"
+                            },
+                            iconTint = tokens.accent,
+                            onClick = {
+                                detailsExpanded = !detailsExpanded
+                                if (!detailsExpanded) revealDetails = false
+                            },
+                            trailing = {
+                                Icon(
+                                    imageVector = if (detailsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = if (detailsExpanded) "Collapse details" else "Expand details",
+                                    tint = tokens.inkSecondary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            },
+                        )
+                        if (detailsExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null)
-                                Spacer(Modifier.padding(start = 4.dp))
-                                Text("Copy")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (revealDetails) "Hide identifiers" else "Reveal identifiers",
+                                        color = tokens.inkMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                    IconButton(onClick = { revealDetails = !revealDetails }) {
+                                        Icon(
+                                            imageVector = if (revealDetails) {
+                                                Icons.Default.VisibilityOff
+                                            } else {
+                                                Icons.Default.Visibility
+                                            },
+                                            contentDescription = if (revealDetails) "Hide details" else "Reveal details",
+                                            tint = tokens.accent,
+                                        )
+                                    }
+                                }
+                                DetailRow("Discovery ID", discoveryId, revealDetails)
+                                DetailRow("mDNS / IP:port", mdnsEndpoint, revealDetails)
+                                DetailRow("Ed25519 TOFU Fingerprint", tofuFingerprint, revealDetails)
+                                DetailRow("Pairing PIN", state.lastPairingPin, revealDetails)
                             }
                         }
                     }
@@ -804,11 +708,64 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun QuickControlTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    enabled: Boolean,
+    reducedTransparency: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val tokens = liquidGlassTokens()
+    LiquidGlassCard(
+        reducedTransparency = reducedTransparency,
+        modifier = modifier.height(92.dp),
+        cornerRadius = 20.dp,
+        onClick = onClick,
+        enabled = enabled,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = accent,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    color = tokens.inkPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    color = tokens.inkMuted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun DetailRow(label: String, value: String?, revealed: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+    val tokens = liquidGlassTokens()
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = label,
-            color = RustyGlassTokens.InkMuted,
+            color = tokens.inkMuted,
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
         )
@@ -818,9 +775,11 @@ private fun DetailRow(label: String, value: String?, revealed: Boolean) {
                 revealed -> value
                 else -> "\u2022".repeat(8)
             },
-            color = RustyGlassTokens.InkSecondary,
+            color = tokens.inkSecondary,
             fontFamily = if (revealed) FontFamily.Monospace else FontFamily.Default,
             fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

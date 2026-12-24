@@ -6,6 +6,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,13 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,19 +41,24 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
-import dev.rustylink.android.ui.theme.GlassCard
-import dev.rustylink.android.ui.theme.RustyGlassTokens
+import dev.rustylink.android.ui.components.LiquidButton
+import dev.rustylink.android.ui.components.LiquidButtonStyle
+import dev.rustylink.android.ui.components.LiquidSectionHeader
+import dev.rustylink.android.ui.components.LiquidTextField
+import dev.rustylink.android.ui.theme.LiquidGlassCard
+import dev.rustylink.android.ui.theme.liquidGlassTokens
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Composable
-fun QrScannerScreen(
+fun QrScannerModal(
     hasCameraPermission: Boolean,
     reducedTransparency: Boolean,
     onRequestCameraPermission: () -> Unit,
     onQrScanned: (String) -> Unit,
     onClose: () -> Unit,
 ) {
+    val tokens = liquidGlassTokens()
     var manualJson by remember { mutableStateOf("") }
     val scannedOnce = remember { AtomicBoolean(false) }
 
@@ -62,98 +66,127 @@ fun QrScannerScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.QrCodeScanner,
-                    contentDescription = null,
-                    tint = RustyGlassTokens.AccentPrimary,
-                )
+            Icon(
+                imageVector = Icons.Default.QrCodeScanner,
+                contentDescription = null,
+                tint = tokens.accent,
+                modifier = Modifier.size(24.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Scan Desktop TOFU QR",
-                    color = RustyGlassTokens.InkPrimary,
+                    color = tokens.inkPrimary,
                     fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "Point the camera at the desktop QR code",
+                    color = tokens.inkSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
                 )
             }
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Close scanner",
-                    tint = RustyGlassTokens.InkPrimary,
-                )
+            LiquidGlassCard(
+                reducedTransparency = reducedTransparency,
+                modifier = Modifier.size(44.dp),
+                cornerRadius = 22.dp,
+                onClick = onClose,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Close scanner",
+                        tint = tokens.inkPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
 
-        GlassCard(
-            reducedTransparency = reducedTransparency,
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (hasCameraPermission) {
-                CameraQrPreview(
-                    onDecoded = { payload ->
-                        if (scannedOnce.compareAndSet(false, true)) {
-                            onQrScanned(payload)
-                        }
-                    },
-                )
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "Camera permission is required to scan the RustyLink TOFU QR code.",
-                        color = RustyGlassTokens.InkSecondary,
+            LiquidSectionHeader(title = "Camera Scan", badge = if (hasCameraPermission) "Live" else "Permission")
+            LiquidGlassCard(
+                reducedTransparency = reducedTransparency,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                if (hasCameraPermission) {
+                    CameraQrPreview(
+                        onDecoded = { payload ->
+                            if (scannedOnce.compareAndSet(false, true)) {
+                                onQrScanned(payload)
+                            }
+                        },
                     )
-                    Spacer(Modifier.height(12.dp))
-                    Button(onClick = onRequestCameraPermission) {
-                        Text("Grant Camera Permission")
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = "Camera permission is required to scan the RustyLink TOFU QR code.",
+                            color = tokens.inkSecondary,
+                            fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        LiquidButton(
+                            text = "Grant Camera Permission",
+                            style = LiquidButtonStyle.Primary,
+                            onClick = onRequestCameraPermission,
+                        )
                     }
                 }
             }
         }
 
-        GlassCard(
-            reducedTransparency = reducedTransparency,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LiquidSectionHeader(title = "Manual Pairing", badge = "JSON")
+            LiquidGlassCard(
+                reducedTransparency = reducedTransparency,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = "Or paste TofuQrPayload JSON",
-                    color = RustyGlassTokens.InkSecondary,
-                    fontSize = 12.sp,
-                )
-                OutlinedTextField(
-                    value = manualJson,
-                    onValueChange = { manualJson = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    placeholder = { Text("{\"v\":1,\"device_id\":...}") },
-                )
-                Button(
-                    onClick = { if (manualJson.isNotBlank()) onQrScanned(manualJson.trim()) },
-                    enabled = manualJson.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("Pair with JSON")
+                    Text(
+                        text = "Or paste TofuQrPayload JSON",
+                        color = tokens.inkSecondary,
+                        fontSize = 12.sp,
+                    )
+                    LiquidTextField(
+                        value = manualJson,
+                        onValueChange = { manualJson = it },
+                        placeholder = "{\"v\":1,\"device_id\":...}",
+                        singleLine = false,
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LiquidButton(
+                        text = "Pair with JSON",
+                        style = LiquidButtonStyle.Primary,
+                        enabled = manualJson.isNotBlank(),
+                        onClick = { if (manualJson.isNotBlank()) onQrScanned(manualJson.trim()) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
         }
